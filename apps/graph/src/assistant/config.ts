@@ -33,7 +33,7 @@ export interface UserInfo {
 function systemPrompt(u: UserInfo, plan: boolean): string {
   const who = [u.name, u.email ? `<${u.email}>` : ""].filter(Boolean).join(" ");
   return [
-    `${ASSISTANT_MARKER} of ${who || "the signed-in user"}. IdiotenCloud is the organisation's own Microsoft 365 replacement.`,
+    `${ASSISTANT_MARKER} of ${who || "the signed-in user"}. IdiotenCloud is the organisation's own groupware suite.`,
     `You access the user's mail, calendar, contacts, tasks and files ONLY through the "${MCP_NAME}_*" tools, which act with the user's own permissions.`,
     "You have no shell, no local files and no web access.",
     plan

@@ -50,7 +50,7 @@ export function AddUserView() {
   const name = form.displayName.trim() || t("newUser");
   const upn = `${form.username || "…"}@${domain}`;
   const basicsOk = !!form.givenName.trim() && !!form.surname.trim() && !!form.displayName.trim() && SAM.test(form.username) && !form.username.endsWith(".") && passwordOk(form.password);
-  // Über die Graph pflegbar sind nur Rollen (GG-FP-*); die übrigen Gruppen pflegt das AD
+  // Über die Graph pflegbar sind nur Rollen (GR-FP-*); die übrigen Gruppen pflegt das AD
   const roleGroups = useMemo(() => (groups.data?.value ?? []).filter(isRoleGroup).sort((a, b) => a.displayName.localeCompare(b.displayName)), [groups.data]);
   const groupNames = useMemo(() => roleGroups.filter((g) => chosen.has(g.id)).map((g) => g.displayName), [roleGroups, chosen]);
 

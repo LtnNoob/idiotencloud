@@ -32,7 +32,7 @@ export const config = {
      * (tools/keycloak/profil-mapper-anlegen.sh). Ohne Angabe bleiben diese Felder leer.
      */
     profile: {
-      /** z. B. https://keycloak.wolke.internal/admin/realms/ad-identitaeten */
+      /** z. B. https://keycloak.wolke.internal/admin/realms/ad-verzeichnis */
       adminUrl: env("KEYCLOAK_PROFILE_ADMIN_URL"),
       clientId: env("KEYCLOAK_PROFILE_CLIENT_ID", "idiotencloud-graph-profil"),
       clientSecret: env("KEYCLOAK_PROFILE_CLIENT_SECRET"),

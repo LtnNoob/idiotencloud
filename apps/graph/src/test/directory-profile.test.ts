@@ -1,4 +1,4 @@
-// Profil aus dem AD (Realm ad-identitaeten über Keycloak): Felder an /users und /me, manager, directReports, Foto.
+// Profil aus dem AD (Realm ad-verzeichnis über Keycloak): Felder an /users und /me, manager, directReports, Foto.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
@@ -20,7 +20,7 @@ const kcUsers = [
   { id: ME, username: "alex", email: "alex@wolke.example", firstName: "Alex", lastName: "Test", attributes: { ad_object_guid: ["0000-alex"] } },
   { id: CHEF, username: "chef", email: "chef@wolke.example", firstName: "Clara", lastName: "Chef", attributes: { ad_object_guid: ["0000-chef"] } },
 ];
-// Realm ad-identitaeten: LDAP-Benutzer mit den Mappern graph-*
+// Realm ad-verzeichnis: LDAP-Benutzer mit den Mappern graph-*
 const DN = (cn: string) => `CN=${cn},OU=Benutzer,OU=Firma,DC=wolke,DC=int`;
 const adUsers = [
   { id: "ad1", username: "alex", attributes: { LDAP_ID: ["0000-ALEX"], LDAP_ENTRY_DN: [DN("Alex Test")], jobTitle: ["Admin"], department: ["IT"], officeLocation: ["Keller"], companyName: ["IdiotenCloud"], telephoneNumber: ["+49 30 1"], mobilePhone: ["+49 170 2"], manager: [DN("Clara Chef")], thumbnailPhoto: [JPEG.toString("base64")] } },
@@ -49,7 +49,7 @@ beforeEach(() => {
     const x = m && kcUsers.find((y) => y.id === m[1]);
     return x ? { body: x } : { status: 404, body: {} };
   });
-  f.on("GET", /^\/admin\/realms\/ad-identitaeten\/users/, (c) => {
+  f.on("GET", /^\/admin\/realms\/ad-verzeichnis\/users/, (c) => {
     assert.equal(c.headers.authorization, "Bearer svc-profil", "eigenes Dienstkonto für den Profil-Realm");
     const q = new URL(c.url).searchParams;
     return { body: adUsers.slice(Number(q.get("first") ?? 0), Number(q.get("first") ?? 0) + Number(q.get("max") ?? 100)) };
@@ -76,9 +76,9 @@ test("/users und /users/{id}: Felder aus dem AD (Abgleich über ad_object_guid =
   assert.equal(chef.department, null);
   assert.deepEqual(chef.businessPhones, []);
   // zwischengespeichert: zweiter Aufruf liest den Profil-Realm nicht erneut
-  const n = f.find("GET", /ad-identitaeten/).length;
+  const n = f.find("GET", /ad-verzeichnis/).length;
   await app.inject({ method: "GET", url: "/v1.0/users" });
-  assert.equal(f.find("GET", /ad-identitaeten/).length, n);
+  assert.equal(f.find("GET", /ad-verzeichnis/).length, n);
 });
 
 test("/me enthält die AD-Felder", async () => {
@@ -124,7 +124,7 @@ test("photo und photo/$value aus thumbnailPhoto, ETag, ohne Foto 404 ImageNotFou
 });
 
 test("Profil-Realm nicht erreichbar: /users liefert weiter, Felder leer", async () => {
-  f.on("GET", /^\/admin\/realms\/ad-identitaeten\/users/, { status: 503, body: "weg" });
+  f.on("GET", /^\/admin\/realms\/ad-verzeichnis\/users/, { status: 503, body: "weg" });
   const r = await app.inject({ method: "GET", url: "/v1.0/users" });
   assert.equal(r.statusCode, 200, r.body);
   const me = r.json().value.find((x: { id: string }) => x.id === ME);

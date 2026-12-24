@@ -19,7 +19,7 @@ beforeEach(() => {
   clearServiceProbes();
   addServiceProbe({ id: "mail", service: "Mail", product: "Mailcow", run: async () => "Mailcow 2026-10" });
   addServiceProbe({ id: "files", service: "Files and spaces", product: "OpenCloud", run: async () => { throw new Error("HTTP 502"); } });
-  setAuthenticator(async () => ({ ...testCaller, groups: ["/infra-admins"] }));
+  setAuthenticator(async () => ({ ...testCaller, groups: ["/plattform-admins"] }));
 });
 
 test("healthOverviews: je Dienst Status, Unterbau, Angabe; gestört = serviceInterruption", async () => {

@@ -26,7 +26,7 @@ export class FakeDirectory implements DirectoryReader, DirectoryWriter {
     readonly usersOu = "OU=Benutzer,OU=Firma,DC=wolke,DC=int",
     readonly groupsOu = "OU=Gruppen,OU=Firma,DC=wolke,DC=int",
   ) {
-    this.writable = (dn) => dnUnder(dn, usersOu) || (dnUnder(dn, groupsOu) && /^CN=GG-FP-/i.test(dn));
+    this.writable = (dn) => dnUnder(dn, usersOu) || (dnUnder(dn, groupsOu) && /^CN=GR-FP-/i.test(dn));
   }
 
   addUser(u: Partial<AdUser> & { sam: string }): AdUser {

@@ -59,9 +59,9 @@ test("heutiger Bestand: Codex-Zuordnung übernommen, Funktionspostfächer mit AC
   const alex = w.ad.addUser({ guid: "11223344-5566-4788-99aa-bbccddeeff00", sam: "nordmanna", givenName: "Alex", sn: "Nordmann", displayName: "Alex Nordmann", mail: "alex.nordmann@wolke.example" });
   const chris = w.ad.addUser({ guid: "21222324-2526-4728-892a-2b2c2d2e2f30", sam: "cbeispiel", givenName: "Chris", sn: "Beispiel", displayName: "Chris Beispiel", mail: "chris.beispiel@wolke.example" });
   w.ad.addUser({ sam: "test-ad-app", givenName: "AD", sn: "Pruefung" });
-  w.ad.addGroup("GG-FP-info", [alex.guid], { mail: "info@wolke.example" });
-  w.ad.addGroup("GG-FP-admin", [alex.guid], { mail: "admin@wolke.example" });
-  w.ad.addGroup("GG-FP-beispielteam", [chris.guid], { mail: "beispielteam@wolke.example" });
+  w.ad.addGroup("GR-FP-info", [alex.guid], { mail: "info@wolke.example" });
+  w.ad.addGroup("GR-FP-admin", [alex.guid], { mail: "admin@wolke.example" });
+  w.ad.addGroup("GR-FP-beispielteam", [chris.guid], { mail: "beispielteam@wolke.example" });
   w.mc.box("alex.nordmann@wolke.example", { name: "Alex Nordmann", senderAcl: ["info@wolke.example", "admin@wolke.example"], tags: ["AD-verwaltet"] });
   w.mc.box("chris.beispiel@wolke.example", { name: "Chris Beispiel", senderAcl: ["beispielteam@wolke.example"] });
   for (const a of ["info", "admin", "beispielteam"]) w.mc.box(`${a}@wolke.example`, { authsource: "mailcow", name: a });
@@ -98,7 +98,7 @@ test("heutiger Bestand: Codex-Zuordnung übernommen, Funktionspostfächer mit AC
 test("Umbenennung: neue Adresse, alte bleibt als Alias, Zuordnung über objectGUID – kein Stopp", async () => {
   const w = world();
   const u = w.ad.addUser({ guid: G(2), sam: "annab", givenName: "Anna", sn: "Alt", mail: "anna.alt@wolke.example" });
-  w.ad.addGroup("GG-FP-info", [u.guid]);
+  w.ad.addGroup("GR-FP-info", [u.guid]);
   await w.run();
   assert.ok(w.mc.boxes.has("anna.alt@wolke.example"));
   u.sn = "Neu";
@@ -119,7 +119,7 @@ test("Austritt (deaktiviert/gelöscht): Postfach gesperrt (active=2), nie gelös
   const w = world();
   const u = w.ad.addUser({ guid: G(3), sam: "maxm", givenName: "Max", sn: "Muster" });
   w.ad.addUser({ sam: "bleibt", givenName: "Bleibt", sn: "Da" }); // OU nie leer (Schutz vor Massensperre)
-  w.ad.addGroup("GG-FP-info", [u.guid]);
+  w.ad.addGroup("GR-FP-info", [u.guid]);
   await w.run();
   assert.deepEqual(w.mc.boxes.get("max.muster@wolke.example")!.senderAcl, ["info@wolke.example"]);
   assert.equal(w.acl.data["info@wolke.example"].INBOX["max.muster@wolke.example"], FP_RIGHTS);
@@ -161,7 +161,7 @@ test("Austritt (deaktiviert/gelöscht): Postfach gesperrt (active=2), nie gelös
 test("Rollenwechsel: Mitglied rein = Zugriff auf alle Ordner + Senden als; raus = beides weg", async () => {
   const w = world();
   const a = w.ad.addUser({ guid: G(4), sam: "evaa", givenName: "Eva", sn: "Adam" });
-  const g = w.ad.addGroup("GG-FP-info", []);
+  const g = w.ad.addGroup("GR-FP-info", []);
   w.mc.box("info@wolke.example", { authsource: "mailcow" });
   w.acl.folders("info@wolke.example", "INBOX", "Sent", "Archiv/2026");
   await w.run();
@@ -191,7 +191,7 @@ test("Funktionspostfach neu: Rolle ohne Postfach → authsource mailcow mit Zufa
   const w = world();
   const a = w.ad.addUser({ guid: G(5), sam: "tomt", givenName: "Tom", sn: "Tal" });
   w.mc.box("tom.tal@wolke.example", { name: "Tom Tal", senderAcl: ["@wolke.example"], tags: ["AD-verwaltet"] });
-  w.ad.addGroup("GG-FP-buchhaltung", [a.guid]);
+  w.ad.addGroup("GR-FP-buchhaltung", [a.guid]);
   const r = await w.run();
   assert.deepEqual(labels(r), ["zuordnung.uebernehmen tom.tal@wolke.example", "ad.mail tom.tal@wolke.example", "fp.anlegen buchhaltung@wolke.example", "senden-als.setzen tom.tal@wolke.example", "acl.abgleichen buchhaltung@wolke.example"]);
   const fp = w.mc.boxes.get("buchhaltung@wolke.example")!;
@@ -206,13 +206,13 @@ test("Funktionspostfach neu: Rolle ohne Postfach → authsource mailcow mit Zufa
 test("Funktionspostfach mit authsource keycloak wird auf mailcow umgestellt; Gruppen-mail ≠ Name → Konflikt", async () => {
   const w = world();
   w.ad.addUser({ sam: "x", givenName: "X", sn: "Y" });
-  w.ad.addGroup("GG-FP-info", []);
-  w.ad.addGroup("GG-FP-shop", [], { mail: "laden@wolke.example" });
+  w.ad.addGroup("GR-FP-info", []);
+  w.ad.addGroup("GR-FP-shop", [], { mail: "laden@wolke.example" });
   w.mc.box("info@wolke.example", { authsource: "keycloak", active: 0 });
   const r = await w.run(true);
   assert.ok(labels(r).includes("postfach.authsource info@wolke.example"));
   assert.ok(labels(r).includes("postfach.aktivieren info@wolke.example"));
-  assert.deepEqual(r.plan.konflikte.map((k) => k.wer), ["GG-FP-shop"]);
+  assert.deepEqual(r.plan.konflikte.map((k) => k.wer), ["GR-FP-shop"]);
 });
 
 test("Kollision: Max Müller und Max Mueller → gemeldet, keiner bekommt ein Postfach, die anderen schon", async () => {
@@ -230,7 +230,7 @@ test("Kollision: Max Müller und Max Mueller → gemeldet, keiner bekommt ein Po
 test("Adresse belegt: Funktionspostfach, fremdes Postfach oder Alias → Konflikt; passendes AD-mail → Übernahme", async () => {
   const w = world();
   w.ad.addUser({ sam: "info1", givenName: "Info" });
-  w.ad.addGroup("GG-FP-info", []);
+  w.ad.addGroup("GR-FP-info", []);
   w.mc.box("info@wolke.example", { authsource: "mailcow" });
   w.ad.addUser({ sam: "lisa", givenName: "Lisa", sn: "Lau" });
   w.mc.box("lisa.lau@wolke.example", { authsource: "mailcow" });
@@ -251,7 +251,7 @@ test("Fehler bleibt beim betroffenen Konto: Folgeschritte übersprungen, Zustand
   const w = world();
   const a = w.ad.addUser({ guid: G(6), sam: "aa", givenName: "Aaron", sn: "Fehl", mail: "aaron.fehl@wolke.example" });
   w.ad.addUser({ guid: G(7), sam: "bb", givenName: "Bea", sn: "Gut", mail: "bea.gut@wolke.example" });
-  w.ad.addGroup("GG-FP-info", [a.guid]);
+  w.ad.addGroup("GR-FP-info", [a.guid]);
   w.mc.box("info@wolke.example", { authsource: "mailcow" });
   w.mc.failOn = (c) => c.startsWith("create aaron");
   const r = await w.run();
@@ -285,7 +285,7 @@ test("Schutz: leere Benutzer-OU bricht ab (keine Massensperre); ausgenommene Kon
   const w = world();
   await assert.rejects(w.run(), /Benutzer-OU unerwartet leer/);
   w.ad.addUser({ sam: "adm-alex", givenName: "Alex", sn: "Admin" });
-  w.ad.addUser({ sam: "svc-mailcow-ad" });
+  w.ad.addUser({ sam: "svc-mail-ad" });
   w.ad.addUser({ sam: "test-infra-1", givenName: "Eigene", sn: "Probe" });
   const r = await w.run();
   assert.deepEqual(labels(r), []);
@@ -294,12 +294,12 @@ test("Schutz: leere Benutzer-OU bricht ab (keine Massensperre); ausgenommene Kon
 test("Rolle im AD gelöscht: Funktionspostfach bleibt, Zugriffe werden entzogen", async () => {
   const w = world();
   const a = w.ad.addUser({ sam: "zz", givenName: "Zoe", sn: "Zett" });
-  const g = w.ad.addGroup("GG-FP-shop", [a.guid]);
+  const g = w.ad.addGroup("GR-FP-shop", [a.guid]);
   await w.run();
   assert.equal(w.acl.data["shop@wolke.example"].INBOX["zoe.zett@wolke.example"], FP_RIGHTS);
   w.ad.groups.delete(g.guid);
   const r = await w.run();
-  assert.ok(r.plan.hinweise.some((h) => /Rolle GG-FP-shop gibt es im AD nicht mehr/.test(h)));
+  assert.ok(r.plan.hinweise.some((h) => /Rolle GR-FP-shop gibt es im AD nicht mehr/.test(h)));
   assert.deepEqual(w.mc.boxes.get("zoe.zett@wolke.example")!.senderAcl, []);
   assert.deepEqual(w.acl.data["shop@wolke.example"].INBOX, {});
   assert.ok(w.mc.boxes.has("shop@wolke.example"));
@@ -319,7 +319,7 @@ test("IMAP-Zugang als Eigentümer: vorübergehendes App-Passwort (nur IMAP) wird
 });
 
 test("computePlan ist rein: gleiche Eingabe, gleicher Plan; Reihenfolge der Schritte fest", () => {
-  const ad = { persons: [{ guid: G(1), dn: "CN=a", sam: "a", givenName: "A", sn: "B", enabled: true, expired: false }], roles: [{ guid: G(2), dn: "CN=GG-FP-x", cn: "GG-FP-x", localPart: "x", members: [G(1)] }] };
+  const ad = { persons: [{ guid: G(1), dn: "CN=a", sam: "a", givenName: "A", sn: "B", enabled: true, expired: false }], roles: [{ guid: G(2), dn: "CN=GR-FP-x", cn: "GR-FP-x", localPart: "x", members: [G(1)] }] };
   const ist = { mailboxes: [], aliases: [], acl: {} };
   const st = { persons: {}, roles: {} };
   const p1 = computePlan(ad, ist, st, cfg);

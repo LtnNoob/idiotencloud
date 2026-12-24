@@ -58,10 +58,10 @@ test("Kollisionen werden erkannt (nie durchnummerieren)", () => {
   assert.equal(addr("Max", "Müller"), addr("Max", "Mueller"));
 });
 
-test("Rollen-Gruppen GG-FP-<lokalteil>", () => {
-  assert.equal(roleLocalPart("GG-FP-info"), "info");
-  assert.equal(roleLocalPart("gg-fp-Beispielteam"), "beispielteam");
-  assert.equal(roleLocalPart("GG-Mail-Nutzer"), undefined);
+test("Rollen-Gruppen GR-FP-<lokalteil>", () => {
+  assert.equal(roleLocalPart("GR-FP-info"), "info");
+  assert.equal(roleLocalPart("gr-fp-Beispielteam"), "beispielteam");
+  assert.equal(roleLocalPart("GR-Mail-Nutzer"), undefined);
 });
 
 test("objectGUID: Byte-Reihenfolge wie AD (Beispielwert)", () => {

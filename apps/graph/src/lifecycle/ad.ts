@@ -1,4 +1,4 @@
-// Active Directory über LDAPS (ldapts): Soll lesen (Personen der Benutzer-OU, Rollen GG-FP-*) und – mit eigenem
+// Active Directory über LDAPS (ldapts): Soll lesen (Personen der Benutzer-OU, Rollen GR-FP-*) und – mit eigenem
 // Dienstkonto, delegiert nur auf Benutzer-OU und Rollen-Gruppen – schreiben. Alles hinter Schnittstellen,
 // damit Tests mit Attrappen laufen (lifecycle/fake.ts).
 import { readFileSync } from "node:fs";
@@ -292,7 +292,7 @@ export class LdapDirectory implements DirectoryReader, DirectoryWriter {
       const persons: AdPerson[] = users.searchEntries.map(toUser).map(({ uac: _u, ...p }) => (void _u, p));
       const groups = await c.search(this.s.groupsOu, {
         scope: "sub",
-        filter: "(&(objectClass=group)(cn=GG-FP-*))",
+        filter: "(&(objectClass=group)(cn=GR-FP-*))",
         attributes: GROUP_ATTRS,
         explicitBufferAttributes: ["objectGUID"],
         paged: true,

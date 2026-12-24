@@ -101,7 +101,7 @@
   "directory.newAddressTaken": "The new address is not available: {reason}. Addresses are never numbered automatically – please make the name unique.",
   "directory.odataIdMissing": "The request body requires '@odata.id' referencing the member.",
   "directory.oneBusinessPhone": "Only one number can be set for businessPhones.",
-  "directory.onlyRoleGroups": "Only role groups (GG-FP-<localpart>) can be maintained via the Graph.",
+  "directory.onlyRoleGroups": "Only role groups (GR-FP-<localpart>) can be maintained via the Graph.",
   "directory.onlySecurityGroups": "Only security groups can be created via the Graph (mailEnabled=false, securityEnabled=true).",
   "directory.outsideUserOu": "The account is outside the user OU and cannot be changed via the Graph.",
   "directory.passwordPolicy": "The specified password does not comply with password complexity requirements. Please provide a different password.",

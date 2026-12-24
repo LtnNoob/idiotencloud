@@ -28,7 +28,7 @@ after(async () => {
   await app.close();
 });
 
-const admin = { ...testCaller, groups: ["/GG-Benutzer-Admins"] };
+const admin = { ...testCaller, groups: ["/GR-Benutzer-Admins"] };
 beforeEach(() => {
   f = installFakes();
   setAuthenticator(async () => admin);
@@ -38,7 +38,7 @@ beforeEach(() => {
   acl = new FakeAcl();
   lines = [];
   triggers = [];
-  const settings = readSettings({ LDAP_BIND_DN: "CN=lesen", LDAP_BIND_PASSWORD: "x", LIFECYCLE_MODE: "scharf", GRAPH_ADMIN_GROUPS: "GG-Benutzer-Admins" });
+  const settings = readSettings({ LDAP_BIND_DN: "CN=lesen", LDAP_BIND_PASSWORD: "x", LIFECYCLE_MODE: "scharf", GRAPH_ADMIN_GROUPS: "GR-Benutzer-Admins" });
   const rt = createRuntime(settings, { directory: ad, writer: ad, mailcow: mc, acl, log: (l) => lines.push(l) }, ad);
   const trigger = rt.trigger;
   rt.trigger = (nur?: string) => {
@@ -215,9 +215,9 @@ test("DELETE /users/{id}: AD-Konto weg, Postfach gesperrt und behalten; zweites 
   assert.equal(again.statusCode, 404);
 });
 
-test("POST /groups: Rolle GG-FP-<lokalteil> → Sicherheitsgruppe mit mail, 201; Funktionspostfach folgt; andere Gruppen 403", async () => {
+test("POST /groups: Rolle GR-FP-<lokalteil> → Sicherheitsgruppe mit mail, 201; Funktionspostfach folgt; andere Gruppen 403", async () => {
   ad.addUser({ sam: "x", givenName: "X", sn: "Y" });
-  const r = await app.inject({ method: "POST", url: "/v1.0/groups", payload: { displayName: "GG-FP-buchhaltung", mailEnabled: false, mailNickname: "GG-FP-buchhaltung", securityEnabled: true } });
+  const r = await app.inject({ method: "POST", url: "/v1.0/groups", payload: { displayName: "GR-FP-buchhaltung", mailEnabled: false, mailNickname: "GR-FP-buchhaltung", securityEnabled: true } });
   assert.equal(r.statusCode, 201);
   const b = r.json();
   assert.equal(b.mail, "buchhaltung@wolke.example");
@@ -228,18 +228,18 @@ test("POST /groups: Rolle GG-FP-<lokalteil> → Sicherheitsgruppe mit mail, 201;
   assert.deepEqual(triggers, [undefined]);
   assert.equal(mc.boxes.get("buchhaltung@wolke.example")?.authsource, "mailcow");
 
-  const other = await app.inject({ method: "POST", url: "/v1.0/groups", payload: { displayName: "GG-Linux-Admins2", mailEnabled: false, mailNickname: "x", securityEnabled: true } });
+  const other = await app.inject({ method: "POST", url: "/v1.0/groups", payload: { displayName: "GR-Linux-Admins2", mailEnabled: false, mailNickname: "x", securityEnabled: true } });
   assert.equal(other.statusCode, 403);
-  const m365 = await app.inject({ method: "POST", url: "/v1.0/groups", payload: { displayName: "GG-FP-team", mailEnabled: true, mailNickname: "team", securityEnabled: false, groupTypes: ["Unified"] } });
+  const m365 = await app.inject({ method: "POST", url: "/v1.0/groups", payload: { displayName: "GR-FP-team", mailEnabled: true, mailNickname: "team", securityEnabled: false, groupTypes: ["Unified"] } });
   assert.equal(m365.statusCode, 400);
-  const dl = await app.inject({ method: "POST", url: "/v1.0/groups", payload: { displayName: "GG-FP-team", mailEnabled: true, mailNickname: "team", securityEnabled: false } });
+  const dl = await app.inject({ method: "POST", url: "/v1.0/groups", payload: { displayName: "GR-FP-team", mailEnabled: true, mailNickname: "team", securityEnabled: false } });
   assert.equal(dl.statusCode, 400);
 });
 
 test("members/$ref: Mitglied rein → Senden als + ACL; doppelt 400; raus → entzogen; nicht Mitglied 404; Nicht-Rolle 403", async () => {
   const u = ad.addUser({ sam: "evaa", givenName: "Eva", sn: "Adam", mail: "eva.adam@wolke.example" });
-  const g = ad.addGroup("GG-FP-info", [], { mail: "info@wolke.example" });
-  const basis = ad.addGroup("GG-App-Basis", []);
+  const g = ad.addGroup("GR-FP-info", [], { mail: "info@wolke.example" });
+  const basis = ad.addGroup("GR-App-Basis", []);
   mc.box("eva.adam@wolke.example", { name: "eva.adam", tags: ["Graph-verwaltet"] });
   mc.box("info@wolke.example", { authsource: "mailcow" });
   const ref = { "@odata.id": `https://graph.wolke.example/v1.0/directoryObjects/${u.guid}` };

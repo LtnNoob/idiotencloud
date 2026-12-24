@@ -301,7 +301,7 @@ export async function deleteUser(req: FastifyRequest, reply: FastifyReply, id: s
   return reply.code(204).send();
 }
 
-// ---------------------------------------------------------------- Gruppen (nur Rollen GG-FP-*)
+// ---------------------------------------------------------------- Gruppen (nur Rollen GR-FP-*)
 
 export async function createGroup(req: FastifyRequest, reply: FastifyReply) {
   const { rt, w } = await ctx(req, "groups");

@@ -1,7 +1,7 @@
 // Benutzerprofil aus dem AD (jobTitle, department, officeLocation, Telefone, manager, directReports, Foto).
-// Quelle: Realm ad-identitaeten (LDAP-Föderation, Mapper graph-* aus tools/keycloak/profil-mapper-anlegen.sh), gelesen
+// Quelle: Realm ad-verzeichnis (LDAP-Föderation, Mapper graph-* aus tools/keycloak/profil-mapper-anlegen.sh), gelesen
 // mit dem Dienstkonto idiotencloud-graph-profil. Die Benutzer der Graph stammen aus dem Realm idiotencloud (über den
-// Broker "ad"); verknüpft wird über ad_object_guid (idiotencloud) = LDAP_ID (ad-identitaeten), sonst über den Benutzernamen.
+// Broker "ad"); verknüpft wird über ad_object_guid (idiotencloud) = LDAP_ID (ad-verzeichnis), sonst über den Benutzernamen.
 // Ohne eingerichtete Quelle oder bei Fehlern bleiben die Felder leer – /users und /me funktionieren weiter.
 import { createHash } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";

@@ -1,5 +1,5 @@
 "use client";
-// Benutzer im Admin Center: Profil bearbeiten, sperren/entsperren, Passwort zurücksetzen, Rollen (GG-FP-*), löschen.
+// Benutzer im Admin Center: Profil bearbeiten, sperren/entsperren, Passwort zurücksetzen, Rollen (GR-FP-*), löschen.
 // Schreibt über die Graph ins AD (PATCH/DELETE /users/{id}, /groups/{id}/members/$ref); die Graph prüft die Admin-Rolle.
 // Keycloak übernimmt AD-Änderungen erst beim nächsten Abgleich, daher zeigt die Liste Änderungen sofort selbst an.
 import { Copy, KeyRound, Lock, Pencil, Trash2, Unlock, UserMinus, UserPlus, X } from "lucide-react";

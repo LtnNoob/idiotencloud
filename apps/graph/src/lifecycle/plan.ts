@@ -54,7 +54,7 @@ export function computePlan(ad: { persons: AdPerson[]; roles: import("./model.js
   }
   const samOf = (guid: string) => ad.persons.find((p) => p.guid === guid)?.sam ?? state.persons[guid]?.sam ?? guid;
 
-  // ---------------------------------------------------------------- Rollen (GG-FP-*)
+  // ---------------------------------------------------------------- Rollen (GR-FP-*)
   const roleSoll: (RoleSoll & { displayName?: string; members: string[] })[] = [];
   for (const r of ad.roles) {
     const lp = lc(r.localPart);
@@ -184,7 +184,7 @@ export function computePlan(ad: { persons: AdPerson[]; roles: import("./model.js
     const curSender = cur?.senderAcl ?? [];
     const soll = senderSoll(curSender, wantedFp);
     if (!sameSet(curSender, soll)) {
-      schritte.push({ art: "senden-als.setzen", adresse: A, von: uniqSorted(curSender), nach: soll, betrifft: [p.guid, A, ...soll, ...curSender.map(lc)], grund: "„Senden als“ folgt den Rollen (GG-FP-*)" });
+      schritte.push({ art: "senden-als.setzen", adresse: A, von: uniqSorted(curSender), nach: soll, betrifft: [p.guid, A, ...soll, ...curSender.map(lc)], grund: "„Senden als“ folgt den Rollen (GR-FP-*)" });
     }
     personen.push({ guid: p.guid, sam: p.sam, dn: p.dn, adresse: A, aktiv: true, alt });
   }
@@ -259,7 +259,7 @@ export function computePlan(ad: { persons: AdPerson[]; roles: import("./model.js
   const known = new Set([...personAddrs, ...managedFp]);
   for (const m of ist.mailboxes) {
     const a = lc(m.address);
-    if (a.endsWith(`@${dom}`) && !known.has(a)) hinweise.push(`Postfach ohne Zuordnung: ${a} (kein AD-Konto, keine Rolle GG-FP-${a.split("@")[0]}) – bleibt unverändert`);
+    if (a.endsWith(`@${dom}`) && !known.has(a)) hinweise.push(`Postfach ohne Zuordnung: ${a} (kein AD-Konto, keine Rolle GR-FP-${a.split("@")[0]}) – bleibt unverändert`);
   }
   const ign = ad.persons.filter((p) => excluded(p.sam)).map((p) => p.sam);
   if (ign.length) hinweise.push(`ausgenommen (adm-/svc-/test-): ${ign.join(", ")}`);

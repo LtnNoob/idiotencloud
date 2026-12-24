@@ -73,7 +73,7 @@ export function installFakes(): FakeHttp {
     directory: async () => ({
       keycloakAdminUrl: "https://kc.test/admin/realms/idiotencloud",
       getServiceToken: async () => "svc-token",
-      profile: { keycloakAdminUrl: "https://kc.test/admin/realms/ad-identitaeten", getServiceToken: async () => "svc-profil" },
+      profile: { keycloakAdminUrl: "https://kc.test/admin/realms/ad-verzeichnis", getServiceToken: async () => "svc-profil" },
     }),
   });
   return f;

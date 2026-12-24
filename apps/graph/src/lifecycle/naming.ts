@@ -2,7 +2,7 @@
 //   vorname.nachname@<domäne>; gibt es nur einen Namen, dann name@<domäne>.
 //   Umlaute, ß und Akzente werden sinnvoll umgeschrieben (ä→ae, ß→ss, é→e …).
 //   Kollisionen werden erkannt und gemeldet, nie still durchnummeriert.
-// Alles, was nicht so heißt, ist ein Funktionspostfach (Rollen-Gruppen GG-FP-<lokalteil>).
+// Alles, was nicht so heißt, ist ein Funktionspostfach (Rollen-Gruppen GR-FP-<lokalteil>).
 import { meldung, text, type Meldung } from "../i18n/index.js";
 
 /** Buchstaben, die nicht durch bloßes Entfernen des Akzents entstehen (nach Kleinschreibung). */
@@ -66,10 +66,10 @@ export function collisions<K>(entries: { key: K; address: string }[]): Map<strin
   return by;
 }
 
-/** Lokalteil einer Rollen-Gruppe GG-FP-<lokalteil>; undefined, wenn die Gruppe keine Rolle ist. */
+/** Lokalteil einer Rollen-Gruppe GR-FP-<lokalteil>; undefined, wenn die Gruppe keine Rolle ist. */
 export function roleLocalPart(cn: string): string | undefined {
-  const m = /^GG-FP-(.+)$/i.exec(cn.trim());
+  const m = /^GR-FP-(.+)$/i.exec(cn.trim());
   return m ? m[1].toLowerCase() : undefined;
 }
 
-export const ROLE_PREFIX = "GG-FP-";
+export const ROLE_PREFIX = "GR-FP-";

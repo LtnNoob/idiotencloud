@@ -58,7 +58,7 @@ export interface OpenCloudForOptions {
 export interface DirectoryAccess {
   keycloakAdminUrl: string;
   getServiceToken(): Promise<string>;
-  /** Profil aus dem AD (Realm ad-identitaeten, nur lesen); fehlt, wenn nicht eingerichtet (directory/profile.ts) */
+  /** Profil aus dem AD (Realm ad-verzeichnis, nur lesen); fehlt, wenn nicht eingerichtet (directory/profile.ts) */
   profile?: { keycloakAdminUrl: string; getServiceToken(): Promise<string> };
 }
 

@@ -49,12 +49,12 @@ export async function directoryRoutes(app: FastifyInstance) {
   app.get("/v1.0/groups/:id/members", tag("List direct members", "Groups"), (req) => groupMembers(req, id(req)));
   app.get("/v1.0/groups/:id/transitiveMembers", tag("List transitive members", "Groups"), (req) => groupMembers(req, id(req), true));
 
-  // Lebenszyklus: Benutzer anlegen/ändern/löschen (AD), Rollen GG-FP-* und ihre Mitglieder
+  // Lebenszyklus: Benutzer anlegen/ändern/löschen (AD), Rollen GR-FP-* und ihre Mitglieder
   const lz = (summary: string, t = "Lifecycle") => tag(summary, t);
   app.post("/v1.0/users", lz("Create a user (AD) – the mailbox follows the naming rule"), (req, reply) => createUser(req, reply));
   app.patch("/v1.0/users/:id", lz("Update a user (AD, accountEnabled, password)"), (req, reply) => updateUser(req, reply, id(req)));
   app.delete("/v1.0/users/:id", lz("Delete a user (AD) – the mailbox is locked, never deleted"), (req, reply) => deleteUser(req, reply, id(req)));
-  app.post("/v1.0/groups", lz("Create a role GG-FP-<localpart> – a shared mailbox follows"), (req, reply) => createGroup(req, reply));
+  app.post("/v1.0/groups", lz("Create a role GR-FP-<localpart> – a shared mailbox follows"), (req, reply) => createGroup(req, reply));
   app.post("/v1.0/groups/:id/members/$ref", lz("Add a member to a role (access + send as)"), (req, reply) => addMember(req, reply, id(req)));
   app.delete("/v1.0/groups/:id/members/:mid/$ref", lz("Remove a member from a role"), (req, reply) =>
     removeMember(req, reply, id(req), (req.params as { mid: string }).mid),

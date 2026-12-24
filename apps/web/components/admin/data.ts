@@ -85,8 +85,8 @@ export function passwordOk(pw: string) {
   return pw.length >= PASSWORD_MIN && kinds >= 3;
 }
 
-/** Über die Graph pflegbare Gruppen: Rollen GG-FP-<lokalteil> (Funktionspostfächer); alle anderen pflegt das AD. */
-export const isRoleGroup = (g: { displayName?: string | null }) => /^GG-FP-.+/i.test(g.displayName ?? "");
+/** Über die Graph pflegbare Gruppen: Rollen GR-FP-<lokalteil> (Funktionspostfächer); alle anderen pflegt das AD. */
+export const isRoleGroup = (g: { displayName?: string | null }) => /^GR-FP-.+/i.test(g.displayName ?? "");
 
 /** Füllstand: grün bis 60 %, gelb bis 85 %, rot darüber (Design-System UsageBar). */
 export function usageColor(p: number) {

@@ -101,7 +101,7 @@
   "directory.newAddressTaken": "Die neue Adresse ist nicht frei: {reason}. Es wird nicht durchnummeriert – bitte Namen eindeutig machen.",
   "directory.odataIdMissing": "Der Anforderungskörper braucht '@odata.id' mit dem Verweis auf das Mitglied.",
   "directory.oneBusinessPhone": "Für businessPhones kann nur eine Nummer gesetzt werden.",
-  "directory.onlyRoleGroups": "Über die Graph sind nur Rollen-Gruppen (GG-FP-<lokalteil>) pflegbar.",
+  "directory.onlyRoleGroups": "Über die Graph sind nur Rollen-Gruppen (GR-FP-<lokalteil>) pflegbar.",
   "directory.onlySecurityGroups": "Über die Graph können nur Sicherheitsgruppen angelegt werden (mailEnabled=false, securityEnabled=true).",
   "directory.outsideUserOu": "Das Konto liegt außerhalb der Benutzer-OU und ist über die Graph nicht änderbar.",
   "directory.passwordPolicy": "Das angegebene Kennwort entspricht nicht den Kennwortrichtlinien (Länge, Komplexität, Verlauf).",

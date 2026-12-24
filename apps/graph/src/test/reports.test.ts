@@ -24,7 +24,7 @@ beforeEach(() => {
       { address: "frei@wolke.example", displayName: "Frei", active: false, quota: 0, used: 0, items: 0, created: null, lastActivity: null },
     ],
   });
-  setAuthenticator(async () => ({ ...testCaller, groups: ["/infra-admins"] }));
+  setAuthenticator(async () => ({ ...testCaller, groups: ["/plattform-admins"] }));
   f.on("GET", "/graph/v1.0/drives", { body: { value: [
     { id: "p1", driveType: "personal", owner: { user: { id: "oc-alex", displayName: "Alex" } }, quota: { total: 10737418240, used: 2147483648, state: "normal" }, lastModifiedDateTime: "2026-11-02T10:00:00Z" },
     { id: "s1", driveType: "project", owner: { user: { id: "x" } }, quota: { total: 0, used: 5 } },
@@ -66,7 +66,7 @@ test("Berichte nur für Admins (403), unbekannter Bericht 404, falscher Zeitraum
   const r = await app.inject({ method: "GET", url: "/v1.0/reports/getMailboxUsageDetail(period='D7')" });
   assert.equal(r.statusCode, 403);
   assert.equal(r.json().error.code, "Authorization_RequestDenied");
-  setAuthenticator(async () => ({ ...testCaller, groups: ["infra-admins"] }));
+  setAuthenticator(async () => ({ ...testCaller, groups: ["plattform-admins"] }));
   assert.equal((await app.inject({ method: "GET", url: "/v1.0/reports/getEmailActivityUserDetail(period='D7')" })).statusCode, 404);
   assert.equal((await app.inject({ method: "GET", url: "/v1.0/reports/getMailboxUsageDetail(period='D8')" })).statusCode, 400);
 });

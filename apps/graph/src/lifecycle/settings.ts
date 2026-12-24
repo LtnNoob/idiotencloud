@@ -51,8 +51,8 @@ export function readSettings(env: NodeJS.ProcessEnv = process.env): LifecycleSet
     rights: env.LIFECYCLE_FP_RIGHTS ?? FP_RIGHTS,
     quotaMiB: Number(env.LIFECYCLE_QUOTA_MIB ?? 1024),
     aclPruefStunden: Number(env.LIFECYCLE_ACL_PRUEF_STUNDEN ?? 24),
-    // Keycloak-Gruppe von AD GG-Infra-Admins (Broker "ad"/"ad-admin", Claim groups ohne Pfad: tools/keycloak/graph-gruppen-claim.sh)
-    adminGroups: list(env.GRAPH_ADMIN_GROUPS, ["infra-admins"]),
+    // Keycloak-Gruppe von AD GR-Plattform-Admins (Broker "ad"/"ad-admin", Claim groups ohne Pfad: tools/keycloak/graph-gruppen-claim.sh)
+    adminGroups: list(env.GRAPH_ADMIN_GROUPS, ["plattform-admins"]),
     upnSuffixes: list(env.LDAP_UPN_SUFFIXES, ["wolke.int"]).map((s) => s.toLowerCase()),
     ldap,
     mailcow: env.MAILCOW_URL && env.MAILCOW_API_KEY ? { url: env.MAILCOW_URL, apiKey: env.MAILCOW_API_KEY } : undefined,

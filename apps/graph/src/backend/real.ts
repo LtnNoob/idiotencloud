@@ -164,7 +164,7 @@ export class RealServices implements Services {
 
   private prof?: { token: string; exp: number };
   private profP?: Promise<string>;
-  /** Dienstkonto im Profil-Realm (ad-identitaeten, nur view-users/query-users). */
+  /** Dienstkonto im Profil-Realm (ad-verzeichnis, nur view-users/query-users). */
   profileToken(): Promise<string> {
     if (this.prof && this.prof.exp - 30_000 > Date.now()) return Promise.resolve(this.prof.token);
     const p = this.c.keycloak.profile;

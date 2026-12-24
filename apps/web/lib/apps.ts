@@ -18,7 +18,7 @@ export interface AppDef {
   external?: boolean;
 }
 
-/** Kasm Workspaces (Cloud-PC, Gegenstück zu Windows 365); nur im Heimnetz bzw. per VPN erreichbar */
+/** Kasm Workspaces (Cloud-PC); nur im Heimnetz bzw. per VPN erreichbar */
 export const KASM_URL = "https://kasm.wolke.internal/";
 
 export const ICONS = {

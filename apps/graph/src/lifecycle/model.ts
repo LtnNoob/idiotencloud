@@ -20,7 +20,7 @@ export interface AdPerson {
   createdDateTime?: string;
 }
 
-/** Rolle = AD-Gruppe GG-FP-<lokalteil>: Mitglieder bekommen Zugriff auf das Funktionspostfach + „Senden als". */
+/** Rolle = AD-Gruppe GR-FP-<lokalteil>: Mitglieder bekommen Zugriff auf das Funktionspostfach + „Senden als". */
 export interface AdRole {
   guid: string;
   dn: string;

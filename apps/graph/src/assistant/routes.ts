@@ -1,4 +1,4 @@
-// Assistent (Copilot-Ersatz) im Stil der Copilot-Chat-API von Microsoft Graph: /v1.0/copilot/…
+// Assistent; Pfade nach dem Schema der Chat-API von Microsoft Graph: /v1.0/copilot/…
 // Nur delegiert (Benutzer-Token, keine Anwendungen) und nur mit einer lebenden Sitzung dieses Geräts in der Graph
 // (die Web-Oberfläche übergibt sie nach der Anmeldung). Die Oberfläche spricht ausschliesslich hierüber mit opencode.
 //   GET    /v1.0/copilot/status
@@ -32,7 +32,7 @@ import type { ProviderView } from "./keys.js";
 
 const CLAUDE_ID = "claude-subscription";
 
-const TAG = "Copilot";
+const TAG = "Assistant";
 const SES = /^ses[A-Za-z0-9_-]{1,120}$/;
 const PER = /^per[A-Za-z0-9_-]{1,120}$/;
 const MODEL = /^[a-z0-9][a-z0-9._-]{0,80}\/[\w.:/@+-]{1,200}$/i;

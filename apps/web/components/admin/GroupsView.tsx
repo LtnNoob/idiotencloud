@@ -1,5 +1,5 @@
 "use client";
-// Gruppen (/groups) mit Mitgliedern (/groups/{id}/members). Rollen GG-FP-<lokalteil> (Funktionspostfächer) sind über die
+// Gruppen (/groups) mit Mitgliedern (/groups/{id}/members). Rollen GR-FP-<lokalteil> (Funktionspostfächer) sind über die
 // Graph pflegbar: Mitglieder hinzufügen/entfernen, neue Rolle anlegen (das Postfach folgt im Abgleich). Alle übrigen
 // Gruppen pflegt das AD; hier nur lesend.
 import { ChevronDown, ChevronRight, Filter, Inbox, UserMinus, UserPlus, Users } from "lucide-react";
@@ -141,7 +141,7 @@ function GroupRow({ g, open, onToggle }: { g: Group; open: boolean; onToggle: ()
   );
 }
 
-/** Neue Rolle GG-FP-<lokalteil>: Sicherheitsgruppe im AD, das Funktionspostfach <lokalteil>@domain folgt im Abgleich. */
+/** Neue Rolle GR-FP-<lokalteil>: Sicherheitsgruppe im AD, das Funktionspostfach <lokalteil>@domain folgt im Abgleich. */
 function NewRoleDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const t = useTranslations("admin.groups");
   const tu = useTranslations("admin.user");
@@ -158,7 +158,7 @@ function NewRoleDialog({ onClose, onCreated }: { onClose: () => void; onCreated:
     setBusy(true);
     setError(null);
     try {
-      const g = await graph<Group>("/groups", { method: "POST", body: { displayName: `GG-FP-${local}`, mailNickname: `GG-FP-${local}`, mailEnabled: false, securityEnabled: true, ...(desc.trim() ? { description: desc.trim() } : {}) } });
+      const g = await graph<Group>("/groups", { method: "POST", body: { displayName: `GR-FP-${local}`, mailNickname: `GR-FP-${local}`, mailEnabled: false, securityEnabled: true, ...(desc.trim() ? { description: desc.trim() } : {}) } });
       await revalidate("/groups");
       toast("success", t("roleCreated", { address: `${local}@${domain}` }));
       onCreated(g.id);
@@ -177,7 +177,7 @@ function NewRoleDialog({ onClose, onCreated }: { onClose: () => void; onCreated:
             <input id="nr-lp" className="ic-input ic-mono" style={{ fontSize: 14 }} value={lp} onChange={(e) => setLp(e.target.value)} placeholder={t("localPartExample")} autoComplete="off" spellCheck={false} data-autofocus aria-invalid={(!!lp && !valid) || undefined} />
             <span className="ic-mono ic-muted">@{domain}</span>
           </div>
-          <span className="ic-hint" style={lp && !valid ? { color: "hsl(var(--danger))" } : undefined}>{local ? t("roleWillBe", { group: `GG-FP-${local}`, address: `${local}@${domain}` }) : t("localPartHint")}</span>
+          <span className="ic-hint" style={lp && !valid ? { color: "hsl(var(--danger))" } : undefined}>{local ? t("roleWillBe", { group: `GR-FP-${local}`, address: `${local}@${domain}` }) : t("localPartHint")}</span>
         </div>
         <div className="ic-field">
           <label htmlFor="nr-desc">{t("description")}</label>

@@ -11,7 +11,7 @@ const A = "aaaaaaaa-0000-0000-0000-000000000001";
 const B = "bbbbbbbb-0000-0000-0000-000000000002";
 const C = "cccccccc-0000-0000-0000-000000000003";
 const users = [
-  { id: A, username: "alex", email: "alex@wolke.example", firstName: "Alex", lastName: "Nordmann", enabled: true, createdTimestamp: Date.UTC(2026, 0, 2) },
+  { id: A, username: "alex", email: "alex@wolke.example", firstName: "Ferdinand", lastName: "Nordmann", enabled: true, createdTimestamp: Date.UTC(2026, 0, 2) },
   { id: B, username: "fenja", email: "fenja@wolke.example", firstName: "Fenja", lastName: "Berg", enabled: false, createdTimestamp: Date.UTC(2026, 1, 3), attributes: { sAMAccountName: ["fberg"] } },
   { id: C, username: "max", email: "max@wolke.example", firstName: "Max", lastName: "Muster", enabled: true },
   { id: testCaller.id, username: "tester", email: "tester@wolke.example", firstName: "Tim", lastName: "Test" },
@@ -118,7 +118,7 @@ test("GET /users mit $search \"displayName:Mus\"", async () => {
 });
 
 test("GET /users/{id} und /users/{userPrincipalName}; unbekannt -> 404", async () => {
-  assert.equal((await app.inject({ method: "GET", url: `/v1.0/users/${A}` })).json().displayName, "Alex Nordmann");
+  assert.equal((await app.inject({ method: "GET", url: `/v1.0/users/${A}` })).json().displayName, "Ferdinand Nordmann");
   const r = await app.inject({ method: "GET", url: "/v1.0/users/fenja@wolke.example" });
   assert.equal(r.json().id, B);
   const n = await app.inject({ method: "GET", url: "/v1.0/users/dddddddd-0000-0000-0000-000000000009" });

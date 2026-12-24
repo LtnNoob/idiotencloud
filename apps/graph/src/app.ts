@@ -49,7 +49,7 @@ export async function buildApp() {
       info: {
         title: "IdiotenCloud Graph",
         version: "0.1.0",
-        description: "One API for all IdiotenCloud services (schema after Microsoft Graph).",
+        description: "One API for all IdiotenCloud services (paths and resource shapes follow Microsoft Graph for interoperability). Independent project: not a Microsoft product and not affiliated with or endorsed by Microsoft.",
       },
       servers: [{ url: config.publicUrl }],
       components: { securitySchemes: { bearer: { type: "http", scheme: "bearer", bearerFormat: "JWT" } } },

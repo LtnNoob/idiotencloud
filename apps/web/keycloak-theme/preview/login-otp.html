@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!-- Statische Vorschau von login-otp.ftl (gleiches Markup und CSS, Texte aus messages_de.properties) – nur zur Kontrolle. -->
+<html lang="de" dir="ltr" class="ic-html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Anmelden · IdiotenCloud</title>
+  <link href="../idiotencloud/login/resources/css/login.css" rel="stylesheet">
+</head>
+<body class="ic-body">
+<div class="ic-page">
+  <section class="ic-brand" aria-label="IdiotenCloud">
+    <div class="ic-logo">
+      <span class="ic-logo-tile" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>
+      </span>
+      <span class="ic-logo-name">IdiotenCloud</span>
+    </div>
+    <div class="ic-claim">
+      <h1>Mail, Dateien, Chat und Office auf eigenen Servern.</h1>
+      <p>Eine Anmeldung für alles, was dein Team jeden Tag nutzt.</p>
+    </div>
+    <p class="ic-brand-foot">Open Source · betrieben von der IdiotenCloud · deine Daten bleiben im eigenen Rechenzentrum</p>
+  </section>
+  <main class="ic-main">
+    <div class="ic-card">
+      <div class="ic-card-head">
+        <h2 id="kc-page-title">Bestätigen</h2>
+      </div>
+      <div class="ic-attempted"><span class="ic-attempted-name">alex@wolke.example</span><a href="#">Anderes Konto</a></div>
+      <form id="kc-otp-login-form" class="ic-form" action="#" method="post">
+        <fieldset class="ic-otp-choice">
+          <legend>Gerät</legend>
+          <label class="ic-otp-item"><input type="radio" name="selectedCredentialId" checked> <span>Handy</span></label>
+          <label class="ic-otp-item"><input type="radio" name="selectedCredentialId"> <span>YubiKey</span></label>
+        </fieldset>
+        <div class="ic-field">
+          <label for="otp">Einmalcode</label>
+          <input id="otp" name="otp" type="text" class="ic-input ic-input-code" value="482 913" autocomplete="one-time-code" inputmode="numeric">
+          <span class="ic-hint">Der Code hat 6 Ziffern und ändert sich alle 30 Sekunden.</span>
+        </div>
+        <button id="kc-login" name="login" type="submit" class="ic-btn ic-btn-primary ic-btn-lg ic-btn-block">Bestätigen</button>
+      </form>
+      <form class="ic-another"><button type="button" class="ic-linkbtn">Andere Methode wählen</button></form>
+    </div>
+    <div class="ic-footer">
+      <label class="ic-lang">Sprache <select aria-label="Sprache"><option selected>Deutsch</option><option>English</option></select></label>
+      <span>Identität: Keycloak</span>
+    </div>
+  </main>
+</div>
+</body>
+</html>

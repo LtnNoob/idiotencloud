@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.next/
+.env
+.env.*
+*.env
+!*.env.example
+*.secret
+*.pem
+*.key
+*.crt
+*.pfx
+*.p12
+tunnel.json
+secrets.yaml

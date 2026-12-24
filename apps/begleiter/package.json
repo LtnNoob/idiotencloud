@@ -1,0 +1,14 @@
+{
+  "name": "@idiotencloud/begleiter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "IdiotenCloud-Begleiter: eigene Claude-Code-Sitzungen über die IdiotenCloud fortsetzen (ohne Abhängigkeiten)",
+  "type": "module",
+  "bin": { "idiotencloud-begleiter": "begleiter.mjs" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

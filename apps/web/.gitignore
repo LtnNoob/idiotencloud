@@ -1,0 +1,9 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+docs/vorlagen-html/
+.env*.local
+dev/.state/
+# Tunnel-Client (tunnel.wasm, wasm_exec.js): entsteht beim Bau aus apps/tunnel (tools/ci/bauen.sh)
+public/cloudpc/

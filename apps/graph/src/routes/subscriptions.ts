@@ -1,0 +1,137 @@
+// /v1.0/subscriptions – anlegen (mit Validierung), auflisten, lesen, verlängern, erneut berechtigen, löschen.
+import type { FastifyInstance } from "fastify";
+import { randomUUID } from "node:crypto";
+import { authenticate } from "../auth.js";
+import { config } from "../config.js";
+import { BadRequest, NotFound } from "../errors.js";
+import { webhookHostProblem } from "../lib/netguard.js";
+import { baselineSubscription, isDriveResource, mailboxOf } from "../lib/subscription-watcher.js";
+import { maxMinutesFor, removeSubscription, subscriptionStore, validateEndpoint, type Subscription } from "../lib/subscriptions.js";
+
+const TYPES = new Set(["created", "updated", "deleted"]);
+
+function checkExpiry(v: unknown, resource: string) {
+  const t = Date.parse(String(v));
+  const max = maxMinutesFor(resource);
+  if (!Number.isFinite(t)) throw BadRequest("request.invalidValue", { name: "expirationDateTime" });
+  if (t <= Date.now()) throw BadRequest("subs.expirationPast");
+  if (t > Date.now() + max * 60_000) throw BadRequest("subs.expirationTooFar", { max });
+  return new Date(t).toISOString();
+}
+
+function checkUrl(name: string, url: string) {
+  let u: URL;
+  try { u = new URL(url); } catch { throw BadRequest("subs.invalidUrl", { name }); }
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && process.env.ALLOW_HTTP_WEBHOOKS === "1")) throw BadRequest("subs.httpsRequired", { name });
+  // Netzschutz (F-16): keine privaten/lokalen Ziele; die Prüfung beim Verbinden (webhookFetch) deckt DNS-Namen ab
+  if (webhookHostProblem(url)) throw BadRequest("subs.privateUrl", { name });
+}
+
+/** Ausgabe wie Graph: alle Felder der subscription-Ressource, interne Felder entfernt. */
+const out = (s: Subscription) => ({
+  "@odata.context": `${config.publicUrl}/v1.0/$metadata#subscriptions/$entity`,
+  id: s.id,
+  resource: s.resource,
+  applicationId: s.applicationId ?? null,
+  changeType: s.changeType,
+  clientState: s.clientState ?? null,
+  notificationUrl: s.notificationUrl,
+  notificationQueryOptions: null,
+  lifecycleNotificationUrl: s.lifecycleNotificationUrl ?? null,
+  expirationDateTime: s.expirationDateTime,
+  creatorId: s.creatorId,
+  includeResourceData: false,
+  latestSupportedTlsVersion: s.latestSupportedTlsVersion,
+  encryptionCertificate: null,
+  encryptionCertificateId: null,
+  notificationUrlAppId: null,
+});
+
+export async function subscriptionRoutes(app: FastifyInstance) {
+  const tags = ["Change notifications"];
+  const security = [{ bearer: [] }];
+
+  app.post("/v1.0/subscriptions", { schema: { summary: "Create a subscription", tags, security } }, async (req, reply) => {
+    const c = await authenticate(req);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    for (const k of ["changeType", "notificationUrl", "resource", "expirationDateTime"]) if (!b[k]) throw BadRequest("request.missing", { name: k });
+    const types = String(b.changeType).split(",").map((x) => x.trim());
+    if (!types.every((t) => TYPES.has(t))) throw BadRequest("subs.changeType");
+    const resource = String(b.resource);
+    // weitere E-Mail-Konten: kein Abgleich mit fremden Servern (IDLE je Konto) – noch nicht gebaut, siehe docs/LUECKEN.md
+    if (/(^|\/)externalMailAccounts(\/|\(|$)/i.test(resource)) throw BadRequest("subs.externalNotSupported");
+    if (isDriveResource(resource)) {
+      // wie Graph: Laufwerke melden nur "updated" an der Wurzel (Einzelheiten über delta)
+      if (types.join(",") !== "updated") throw BadRequest("subs.driveOnlyUpdated");
+      if (c.app && !/^\/?(v1\.0\/)?users[/(]/i.test(resource)) throw BadRequest("subs.appDrivePath");
+    }
+    const url = String(b.notificationUrl);
+    checkUrl("notificationUrl", url);
+    const life = b.lifecycleNotificationUrl ? String(b.lifecycleNotificationUrl) : undefined;
+    if (life) checkUrl("lifecycleNotificationUrl", life);
+    if (b.clientState && String(b.clientState).length > 128) throw BadRequest("subs.clientStateLength", { max: 128 });
+    if (b.includeResourceData === true) throw BadRequest("subs.noResourceData");
+    const expirationDateTime = checkExpiry(b.expirationDateTime, resource);
+    if (!(await validateEndpoint(url))) throw BadRequest("subs.validationFailed", { name: "notificationUrl" });
+    if (life && life !== url && !(await validateEndpoint(life))) throw BadRequest("subs.validationFailed", { name: "lifecycleNotificationUrl" });
+    const s: Subscription = {
+      id: randomUUID(), ownerId: c.id, creatorId: c.id, resource, changeType: types.join(","),
+      notificationUrl: url, lifecycleNotificationUrl: life,
+      clientState: b.clientState ? String(b.clientState) : undefined, expirationDateTime,
+      applicationId: c.claims.azp as string | undefined, latestSupportedTlsVersion: String(b.latestSupportedTlsVersion ?? "v1_2"),
+      owner: { username: c.username, email: c.email, name: c.name, mailbox: mailboxOf(resource), ...(c.app ? { app: c.app } : {}) },
+    };
+    await subscriptionStore().create(s);
+    // Grundstand sofort merken, damit Änderungen bis zum ersten Abgleich nicht verloren gehen
+    await baselineSubscription(s);
+    return reply.status(201).send(out(s));
+  });
+
+  app.get("/v1.0/subscriptions", { schema: { summary: "List subscriptions", tags, security } }, async (req) => {
+    const c = await authenticate(req);
+    const now = Date.now();
+    const list = (await subscriptionStore().list(c.id)).filter((s) => Date.parse(s.expirationDateTime) > now);
+    return { "@odata.context": `${config.publicUrl}/v1.0/$metadata#subscriptions`, value: list.map(out) };
+  });
+
+  const own = async (req: Parameters<typeof authenticate>[0], id: string) => {
+    const c = await authenticate(req);
+    const s = await subscriptionStore().get(id);
+    if (!s || s.ownerId !== c.id || Date.parse(s.expirationDateTime) <= Date.now()) throw NotFound();
+    return s;
+  };
+
+  app.get<{ Params: { id: string } }>("/v1.0/subscriptions/:id", { schema: { summary: "Get a subscription", tags, security } }, async (req) => out(await own(req, req.params.id)));
+
+  app.patch<{ Params: { id: string } }>("/v1.0/subscriptions/:id", { schema: { summary: "Renew a subscription or change its target", tags, security } }, async (req) => {
+    const s = await own(req, req.params.id);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (!b.expirationDateTime && !b.notificationUrl) throw BadRequest("subs.patchFieldsMissing");
+    if (b.notificationUrl) {
+      const url = String(b.notificationUrl);
+      checkUrl("notificationUrl", url);
+      if (!(await validateEndpoint(url))) throw BadRequest("subs.validationFailed", { name: "notificationUrl" });
+      s.notificationUrl = url;
+    }
+    if (b.expirationDateTime) s.expirationDateTime = checkExpiry(b.expirationDateTime, s.resource);
+    await subscriptionStore().update(s);
+    return out(s);
+  });
+
+  // nach reauthorizationRequired: Abo wieder aktivieren (Graph: POST /subscriptions/{id}/reauthorize, 204)
+  app.post<{ Params: { id: string } }>("/v1.0/subscriptions/:id/reauthorize", { schema: { summary: "Reauthorize a subscription", tags, security } }, async (req, reply) => {
+    const s = await own(req, req.params.id);
+    if (s.needsReauth) {
+      // Stand bleibt erhalten: der nächste Abgleich meldet, was sich in der Zwischenzeit geändert hat
+      s.needsReauth = false;
+      await subscriptionStore().update(s);
+    }
+    return reply.status(204).send();
+  });
+
+  app.delete<{ Params: { id: string } }>("/v1.0/subscriptions/:id", { schema: { summary: "Delete a subscription", tags, security } }, async (req, reply) => {
+    const s = await own(req, req.params.id);
+    await removeSubscription(s.id);
+    return reply.status(204).send();
+  });
+}

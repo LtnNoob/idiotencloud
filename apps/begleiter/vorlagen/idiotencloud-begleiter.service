@@ -1,0 +1,26 @@
+# VORLAGE (nicht automatisch installiert) – systemd-Benutzerdienst für den IdiotenCloud-Begleiter.
+# Läuft als die Person selbst (kein root), damit claude ihren lokalen Login und ihre Dateien benutzt.
+# Einrichten (siehe docs/FERN-SITZUNGEN.md):
+#   mkdir -p ~/.config/systemd/user && cp idiotencloud-begleiter.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now idiotencloud-begleiter
+#   loginctl enable-linger "$USER"      # auch ohne angemeldete Sitzung laufen lassen
+# Protokoll: journalctl --user -u idiotencloud-begleiter -f   (greppbar "begleiter …")
+[Unit]
+Description=IdiotenCloud-Begleiter (Meine Sitzungen, läuft mit Claude Code)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Pfad zum Begleiter-Ordner (Kopie von apps/begleiter) anpassen
+ExecStart=/usr/bin/node %h/idiotencloud-begleiter/begleiter.mjs lauf
+# claude muss im PATH liegen (npm global unter /usr/bin, nativ unter ~/.local/bin) – oder "claudeBefehl" in der Konfiguration
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=10
+# Code 3 = Gerät in der Oberfläche entfernt bzw. nicht mehr freigeschaltet: nicht endlos neu starten
+RestartPreventExitStatus=3
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,210 @@
+/* Design-Tokens "Cloud Panel Classic" (design/tokens.json) als HSL-Tripel: Nutzung hsl(var(--primary)) bzw.
+   hsl(var(--primary) / 0.45). Zusätzliche Suite-Tokens (--suitebar, --rail-*, --tile-*) stammen aus dem
+   Workspace-Entwurf (design/workspace/project). Hell ist die Referenz, dunkel die "Stahl-Nacht". */
+
+:root {
+  color-scheme: light;
+  --background: 240 5% 95%;
+  --foreground: 200 5% 12%;
+  --card: 0 0% 100%;
+  --card-foreground: 200 5% 12%;
+  --surface: 0 0% 100%;
+  --surface-elevated: 240 6% 96%;
+  --surface-deep: 240 5% 93%;
+  --secondary: 240 6% 91%;
+  --secondary-foreground: 200 5% 12%;
+  --muted: 240 6% 91%;
+  --muted-foreground: 240 2% 37%;
+  --primary: 210 30% 50%;
+  --primary-foreground: 0 0% 100%;
+  --primary-strong: 210 30% 42%;   /* Primärknopf und Suite-Leiste im Entwurf */
+  --primary-text: 210 35% 36%;      /* aktive Beschriftung (App-Leiste, Tabs) */
+  --link: 210 35% 42%;
+  --link-hover: 210 36% 30%;
+  --ring: 210 30% 50%;
+  --border: 240 3% 84%;
+  --border-subtle: 240 5% 90%;
+  --input: 240 3% 80%;
+  --success: 145 55% 33%;
+  --warning: 34 85% 38%;
+  --danger: 4 62% 47%;
+  --info: 210 35% 42%;
+  --on-signal: 0 0% 100%;
+  --suitebar: 210 30% 42%;
+  --suitebar-foreground: 0 0% 100%;
+  --suitebar-border: 210 30% 42%;
+  --suitebar-search: 0 0% 100%;
+  --suitebar-search-foreground: 200 5% 12%;
+  --suitebar-hover: 210 36% 30%;
+  --rail-bg: 0 0% 100%;
+  --avatar-ring: 0 0% 100%;
+  --avatar-bg: 210 36% 18%;
+  --sidebar-bg: 210 36% 18%;
+  --selection: 210 70% 88%;
+  --scrim: 0 0% 0% / 0.6;
+
+  /* Kachelfarben für Dateitypen und Apps (Entwurf) */
+  --tile-doc: 210 45% 38%;
+  --tile-sheet: 145 55% 30%;
+  --tile-slide: 14 65% 44%;
+  --tile-mail: 210 30% 42%;
+  --tile-note: 275 35% 45%;
+  --tile-teal: 180 55% 28%;
+  --tile-amber: 34 85% 34%;
+  --tile-slate: 210 36% 18%;
+  --tile-pdf: 4 62% 47%;
+  --tile-file: 240 2% 37%;
+  --tile-folder: 34 85% 34%;
+  --tile-code: 200 5% 12%;
+
+  --shadow-xs: 0 1px 2px rgba(43, 43, 45, 0.10);
+  --shadow: 0 1px 2px rgba(43, 43, 45, 0.12);
+  --shadow-lg: 0 3px 10px rgba(43, 43, 45, 0.16);
+  --shadow-strong: 0 0 0 1px hsl(var(--primary) / 0.45);
+  --focus-input: 0 0 0 3px hsl(var(--primary) / 0.15);
+  --focus-ring: 0 0 0 4px hsl(var(--primary) / 0.2);
+  --shadow-modal: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+
+  --font-sans: var(--font-barlow), "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-barlow-condensed), "Barlow Condensed", var(--font-barlow), "Barlow", ui-sans-serif, sans-serif;
+  --font-code: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --radius-sm: 3px;
+  --radius: 4px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 7px;
+
+  --suitebar-height: 48px;
+  --rail-width: 68px;
+  --touch-target: 44px;
+}
+
+/* Stahl-Nacht */
+html[data-mode="dark"] {
+  color-scheme: dark;
+  --background: 210 20% 8%;
+  --foreground: 210 16% 91%;
+  --card: 210 19% 11.5%;
+  --card-foreground: 210 16% 91%;
+  --surface: 210 19% 11.5%;
+  --surface-elevated: 210 18% 14%;
+  --surface-deep: 210 20% 9%;
+  --secondary: 210 16% 16%;
+  --secondary-foreground: 210 16% 91%;
+  --muted: 210 16% 16%;
+  --muted-foreground: 210 12% 66%;
+  --primary: 210 45% 62%;
+  --primary-foreground: 210 30% 10%;
+  --primary-strong: 210 45% 62%;
+  --primary-text: 210 45% 72%;
+  --link: 210 45% 72%;
+  --link-hover: 210 50% 78%;
+  --ring: 210 45% 62%;
+  --border: 210 16% 20%;
+  --border-subtle: 210 16% 16%;
+  --input: 210 16% 24%;
+  --success: 145 50% 50%;
+  --warning: 38 85% 56%;
+  --danger: 4 70% 62%;
+  --info: 205 55% 62%;
+  --on-signal: 210 30% 8%;
+  --suitebar: 210 36% 12%;
+  --suitebar-foreground: 210 16% 91%;
+  --suitebar-border: 210 16% 20%;
+  --suitebar-search: 210 19% 11.5%;
+  --suitebar-search-foreground: 210 16% 91%;
+  --suitebar-hover: 210 30% 24%;
+  --rail-bg: 210 19% 11.5%;
+  --avatar-ring: 210 45% 62%;
+  --avatar-bg: 210 36% 18%;
+  --sidebar-bg: 210 36% 12%;
+  --selection: 210 45% 62% / 0.25;
+  --tile-doc: 210 45% 45%;
+  --tile-sheet: 145 45% 34%;
+  --tile-slide: 14 55% 46%;
+  --tile-mail: 210 30% 45%;
+  --tile-file: 210 12% 40%;
+  --tile-code: 210 16% 30%;
+  --tile-slate: 210 30% 32%;   /* hebt sich auf der dunklen Karte ab */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 4px 14px rgba(0, 0, 0, 0.45);
+  --shadow-strong: 0 0 0 1px hsl(var(--primary) / 0.5);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-mode="system"] {
+    color-scheme: dark;
+    --background: 210 20% 8%;
+    --foreground: 210 16% 91%;
+    --card: 210 19% 11.5%;
+    --card-foreground: 210 16% 91%;
+    --surface: 210 19% 11.5%;
+    --surface-elevated: 210 18% 14%;
+    --surface-deep: 210 20% 9%;
+    --secondary: 210 16% 16%;
+    --secondary-foreground: 210 16% 91%;
+    --muted: 210 16% 16%;
+    --muted-foreground: 210 12% 66%;
+    --primary: 210 45% 62%;
+    --primary-foreground: 210 30% 10%;
+    --primary-strong: 210 45% 62%;
+    --primary-text: 210 45% 72%;
+    --link: 210 45% 72%;
+    --link-hover: 210 50% 78%;
+    --ring: 210 45% 62%;
+    --border: 210 16% 20%;
+    --border-subtle: 210 16% 16%;
+    --input: 210 16% 24%;
+    --success: 145 50% 50%;
+    --warning: 38 85% 56%;
+    --danger: 4 70% 62%;
+    --info: 205 55% 62%;
+    --on-signal: 210 30% 8%;
+    --suitebar: 210 36% 12%;
+    --suitebar-foreground: 210 16% 91%;
+    --suitebar-border: 210 16% 20%;
+    --suitebar-search: 210 19% 11.5%;
+    --suitebar-search-foreground: 210 16% 91%;
+    --suitebar-hover: 210 30% 24%;
+    --rail-bg: 210 19% 11.5%;
+    --avatar-ring: 210 45% 62%;
+    --avatar-bg: 210 36% 18%;
+    --sidebar-bg: 210 36% 12%;
+    --selection: 210 45% 62% / 0.25;
+    --tile-doc: 210 45% 45%;
+    --tile-sheet: 145 45% 34%;
+    --tile-slide: 14 55% 46%;
+    --tile-mail: 210 30% 45%;
+    --tile-file: 210 12% 40%;
+    --tile-code: 210 16% 30%;
+    --tile-slate: 210 30% 32%;   /* hebt sich auf der dunklen Karte ab */
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 4px 14px rgba(0, 0, 0, 0.45);
+    --shadow-strong: 0 0 0 1px hsl(var(--primary) / 0.5);
+  }
+}
+
+/* Akzentfarben (Einstellungen › Darstellung): ersetzen primary, ring und die Suite-Leiste */
+html[data-accent="blue"]   { --primary: 221 83% 50%; --ring: 221 83% 50%; --primary-strong: 221 83% 44%; --primary-text: 221 83% 40%; --link: 221 83% 44%; --suitebar: 221 83% 44%; --suitebar-hover: 221 83% 34%; }
+html[data-accent="indigo"] { --primary: 243 75% 55%; --ring: 243 75% 55%; --primary-strong: 243 75% 49%; --primary-text: 243 75% 45%; --link: 243 75% 49%; --suitebar: 243 75% 49%; --suitebar-hover: 243 75% 38%; }
+html[data-accent="teal"]   { --primary: 175 85% 30%; --ring: 175 85% 30%; --primary-strong: 175 85% 26%; --primary-text: 175 85% 23%; --link: 175 85% 26%; --suitebar: 175 85% 26%; --suitebar-hover: 175 85% 19%; }
+html[data-accent="green"]  { --primary: 142 72% 32%; --ring: 142 72% 32%; --primary-strong: 142 72% 28%; --primary-text: 142 72% 25%; --link: 142 72% 28%; --suitebar: 142 72% 28%; --suitebar-hover: 142 72% 20%; }
+html[data-accent="orange"] { --primary: 24 90% 45%; --ring: 24 90% 45%; --primary-strong: 24 90% 40%; --primary-text: 24 90% 34%; --link: 24 90% 38%; --suitebar: 24 90% 40%; --suitebar-hover: 24 90% 30%; }
+html[data-accent="pink"]   { --primary: 330 75% 48%; --ring: 330 75% 48%; --primary-strong: 330 75% 43%; --primary-text: 330 75% 38%; --link: 330 75% 42%; --suitebar: 330 75% 43%; --suitebar-hover: 330 75% 32%; }
+
+html[data-mode="dark"][data-accent="blue"]   { --primary: 217 91% 60%; --ring: 217 91% 60%; --primary-strong: 217 91% 60%; --primary-text: 217 91% 72%; --link: 217 91% 72%; --suitebar: 210 36% 12%; }
+html[data-mode="dark"][data-accent="indigo"] { --primary: 239 84% 67%; --ring: 239 84% 67%; --primary-strong: 239 84% 67%; --primary-text: 239 84% 76%; --link: 239 84% 76%; --suitebar: 210 36% 12%; }
+html[data-mode="dark"][data-accent="teal"]   { --primary: 168 100% 45%; --ring: 168 100% 45%; --primary-strong: 168 100% 45%; --primary-text: 168 80% 60%; --link: 168 80% 60%; --suitebar: 210 36% 12%; }
+html[data-mode="dark"][data-accent="green"]  { --primary: 142 64% 45%; --ring: 142 64% 45%; --primary-strong: 142 64% 45%; --primary-text: 142 60% 60%; --link: 142 60% 60%; --suitebar: 210 36% 12%; }
+html[data-mode="dark"][data-accent="orange"] { --primary: 25 95% 55%; --ring: 25 95% 55%; --primary-strong: 25 95% 55%; --primary-text: 25 95% 68%; --link: 25 95% 68%; --suitebar: 210 36% 12%; }
+html[data-mode="dark"][data-accent="pink"]   { --primary: 330 81% 60%; --ring: 330 81% 60%; --primary-strong: 330 81% 60%; --primary-text: 330 81% 72%; --link: 330 81% 72%; --suitebar: 210 36% 12%; }
+@media (prefers-color-scheme: dark) {
+  html[data-mode="system"][data-accent="blue"]   { --primary: 217 91% 60%; --ring: 217 91% 60%; --primary-strong: 217 91% 60%; --primary-text: 217 91% 72%; --link: 217 91% 72%; --suitebar: 210 36% 12%; }
+  html[data-mode="system"][data-accent="indigo"] { --primary: 239 84% 67%; --ring: 239 84% 67%; --primary-strong: 239 84% 67%; --primary-text: 239 84% 76%; --link: 239 84% 76%; --suitebar: 210 36% 12%; }
+  html[data-mode="system"][data-accent="teal"]   { --primary: 168 100% 45%; --ring: 168 100% 45%; --primary-strong: 168 100% 45%; --primary-text: 168 80% 60%; --link: 168 80% 60%; --suitebar: 210 36% 12%; }
+  html[data-mode="system"][data-accent="green"]  { --primary: 142 64% 45%; --ring: 142 64% 45%; --primary-strong: 142 64% 45%; --primary-text: 142 60% 60%; --link: 142 60% 60%; --suitebar: 210 36% 12%; }
+  html[data-mode="system"][data-accent="orange"] { --primary: 25 95% 55%; --ring: 25 95% 55%; --primary-strong: 25 95% 55%; --primary-text: 25 95% 68%; --link: 25 95% 68%; --suitebar: 210 36% 12%; }
+  html[data-mode="system"][data-accent="pink"]   { --primary: 330 81% 60%; --ring: 330 81% 60%; --primary-strong: 330 81% 60%; --primary-text: 330 81% 72%; --link: 330 81% 72%; --suitebar: 210 36% 12%; }
+}

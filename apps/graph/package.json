@@ -1,0 +1,39 @@
+{
+  "name": "@idiotencloud/graph",
+  "version": "0.1.0",
+  "private": true,
+  "description": "IdiotenCloud Graph – eine API für alle Dienste der IdiotenCloud",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "test": "node --test dist/test/*.test.js",
+    "test:real": "node --test --test-concurrency=1 dist/test-real/[a-z]-*.test.js",
+    "test:real:dav": "node --test --test-concurrency=1 dist/test-real/dav-*.test.js",
+    "test:real:mail": "node --test --test-concurrency=1 dist/test-real/mail-real.js",
+    "test:real:fremd": "node --test --test-concurrency=1 dist/test-real/fremdkonten-real.js"
+  },
+  "dependencies": {
+    "@fastify/swagger": "^9.4.0",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "fastify": "^5.2.0",
+    "imapflow": "^1.0.170",
+    "jose": "^6.0.0",
+    "ldapts": "^9.2.0",
+    "mailparser": "^3.7.2",
+    "nodemailer": "^6.10.0",
+    "mssql": "^12.7.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.4.5",
+    "@types/node": "^22.10.0",
+    "@types/nodemailer": "^6.4.17",
+    "@types/mssql": "^12.3.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

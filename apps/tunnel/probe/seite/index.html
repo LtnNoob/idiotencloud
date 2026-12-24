@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tunnel-Labor</title>
+<style>
+  :root { --bg:#f6f7f9; --fg:#1b1f24; --karte:#fff; --rand:#d6dae0; --gut:#1a7f37; --schlecht:#b42318; --leise:#5c6570; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171a; --fg:#e6e8eb; --karte:#1d2126; --rand:#343a42; --gut:#4ac26b; --schlecht:#ff7b72; --leise:#9aa4af; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui,sans-serif; }
+  main { max-width:44rem; margin:0 auto; padding:1.5rem 1rem; }
+  h1 { font-size:1.4rem; margin:0 0 .25rem; }
+  p.leise { color:var(--leise); margin:.25rem 0 1rem; }
+  ol { list-style:none; padding:0; margin:0; }
+  li { background:var(--karte); border:1px solid var(--rand); border-radius:.5rem; padding:.75rem 1rem; margin:.5rem 0; }
+  li b { display:block; }
+  li span { color:var(--leise); overflow-wrap:anywhere; }
+  li.gut { border-left:.3rem solid var(--gut); } li.schlecht { border-left:.3rem solid var(--schlecht); }
+  button { font:inherit; padding:.5rem 1rem; border-radius:.4rem; border:1px solid var(--rand); background:var(--karte); color:var(--fg); cursor:pointer; margin:.5rem .5rem 0 0; }
+  button:disabled { opacity:.5; cursor:default; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tunnel-Labor</h1>
+  <p class="leise">Diese Seite lädt WireGuard als WebAssembly in den Browser (kein Addon), baut über das Labor-Relais einen Tunnel
+  zum Pförtner auf und ruft dessen Testseite ab. Nur fürs LAN; der Labor-Schlüssel dieser Seite ist nicht geheim.</p>
+  <ol id="schritte"></ol>
+  <button id="last10" disabled>Durchsatz messen (10 MB)</button>
+  <button id="last50" disabled>Durchsatz messen (50 MB)</button>
+</main>
+<script src="wasm_exec.js"></script>
+<script>
+const liste = document.getElementById("schritte");
+function schritt(titel) {
+  const li = document.createElement("li");
+  li.innerHTML = "<b></b><span>läuft …</span>";
+  li.firstChild.textContent = titel;
+  liste.appendChild(li);
+  return (ok, text) => { li.className = ok ? "gut" : "schlecht"; li.lastChild.textContent = text; };
+}
+async function los() {
+  let s = schritt("1. WebAssembly laden");
+  let t0 = performance.now();
+  try {
+    const go = new Go();
+    const bereit = new Promise((r) => (globalThis.idcTunnelBereit = r));
+    const { instance } = await WebAssembly.instantiateStreaming(fetch("tunnel.wasm"), go.importObject);
+    go.run(instance);
+    await bereit;
+    s(true, `geladen und gestartet in ${Math.round(performance.now() - t0)} ms`);
+  } catch (e) { s(false, String(e)); return; }
+
+  s = schritt("2. Tunnel zum Pförtner aufbauen");
+  t0 = performance.now();
+  let labor;
+  try {
+    labor = await (await fetch("labor.json")).json();
+    const ws = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/tunnel/v1/klient";
+    // Labor: fest eingetragener Peer mit festen IPv4-Adressen (die echte Seite laesst sie weg, dann gelten die abgeleiteten)
+    await idcTunnel.starten({ relais: ws, privat: labor.privat, tor: labor.tor, eigeneAdresse: "10.99.0.2", torAdresse: "10.99.0.1" });
+    s(true, `Verbindung zum Relais steht (${Math.round(performance.now() - t0)} ms)`);
+  } catch (e) { s(false, String(e.message || e)); return; }
+
+  s = schritt("3. Testseite des Pförtners durch den Tunnel abrufen");
+  t0 = performance.now();
+  try {
+    const a = await idcTunnel.holen("http://10.99.0.1/");
+    s(a.status === 200, `Antwort ${a.status} nach ${Math.round(performance.now() - t0)} ms: ${a.text.trim()}`);
+  } catch (e) { s(false, String(e.message || e)); return; }
+
+  for (const mb of [10, 50]) {
+    const b = document.getElementById("last" + mb);
+    b.disabled = false;
+    b.onclick = async () => {
+      b.disabled = true;
+      const m = schritt(`Durchsatz, ${mb} MB vom Pförtner durch den Tunnel`);
+      try {
+        const r = await idcTunnel.messen(`http://10.99.0.1/last?mb=${mb}`);
+        const sek = r.ms / 1000;
+        m(true, `${(r.bytes / 1048576).toFixed(0)} MB in ${sek.toFixed(1)} s = ${(r.bytes / 1048576 / sek).toFixed(1)} MB/s (${(r.bytes * 8 / 1e6 / sek).toFixed(0)} Mbit/s)`);
+      } catch (e) { m(false, String(e.message || e)); }
+      b.disabled = false;
+    };
+  }
+}
+los();
+</script>
+</body>
+</html>

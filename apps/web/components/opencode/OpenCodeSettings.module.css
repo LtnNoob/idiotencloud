@@ -1,0 +1,64 @@
+/* OpenCode › Anbieter & API-Schlüssel nach Entwurf OpenCodeSettings.dc.html, angebunden an die Weiche der Graph */
+.page { flex: 1; display: flex; min-height: 0; }
+.emptyRow { padding: 16px 20px; color: hsl(var(--muted-foreground)); font-size: 14px; }
+.ok { padding: 10px 14px; border-radius: var(--radius-xl); background: hsl(var(--success) / 0.1); border: 1px solid hsl(var(--success) / 0.35); font-size: 14px; }
+.points { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.titleIcon { display: flex; align-items: center; gap: 8px; }
+.titleIcon svg { color: hsl(var(--success)); flex: none; }
+.nowrap { white-space: nowrap; }
+.nowrap svg { display: inline; vertical-align: -1px; }
+.nav a { color: inherit; text-decoration: none; }
+.nav a:hover { background: hsl(var(--card)); }
+
+.nav { flex: 0 0 220px; background: hsl(var(--surface-elevated)); border-inline-end: 1px solid hsl(var(--border)); padding: 16px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+.back { font-size: 13px; padding: 0 10px 12px; }
+.navItem { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: var(--radius-md); font-size: 14px; }
+.navActive { position: relative; background: hsl(var(--card)); font-weight: 600; }
+.navActive::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: hsl(var(--primary-strong)); border-radius: var(--radius-sm); }
+
+.main { flex: 999 1 560px; min-width: 0; overflow-y: auto; padding: 28px 32px; }
+.inner { max-width: 896px; display: flex; flex-direction: column; gap: 24px; }
+.subtitle { margin-block-start: 6px; color: hsl(var(--muted-foreground)); }
+.note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; background: hsl(var(--info) / 0.08); border: 1px solid hsl(var(--info) / 0.3); border-radius: var(--radius-xl); font-size: 14px; }
+.note svg { width: 18px; height: 18px; color: hsl(var(--info)); flex: none; margin-top: 2px; }
+
+.providers { overflow: hidden; }
+.provHead { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid hsl(var(--border)); }
+/* Mindestbreite: auf dem Handy rutscht der Knopf darunter, statt die Überschrift zweizeilig zu quetschen */
+.cardTitle { flex: 1 1 180px; font-family: var(--font-heading); font-size: 1.2rem; font-weight: 600; }
+.cardTitleRule { font-family: var(--font-heading); font-size: 1.2rem; font-weight: 600; border-bottom: 1px solid hsl(var(--border)); padding-bottom: 12px; }
+.provider { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid hsl(var(--border-subtle)); }
+.provider:last-child { border-bottom: 0; }
+.provLetter { width: 36px; height: 36px; flex: none; border-radius: var(--radius-xl); background: hsl(var(--muted)); display: flex; align-items: center; justify-content: center; font-family: var(--font-heading); font-size: 17px; font-weight: 600; }
+.provText { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.provName { font-size: 15px; font-weight: 600; }
+.provDetail { font-size: 13px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.code { font-family: var(--font-code); }
+/* Befehl/Adresse zum Kopieren (Mit Claude verbinden): bricht auf schmalen Bildschirmen um statt seitlich zu scrollen */
+.copyRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.copyRow code { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; padding: 8px 10px; border-radius: var(--radius-sm); background: hsl(var(--muted)); }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: var(--radius-sm); white-space: nowrap; }
+.status span { width: 6px; height: 6px; border-radius: 50%; }
+.provActions { display: flex; align-items: center; gap: 6px; }
+.claudeLogin { flex: 1 1 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: var(--radius-xl); background: hsl(var(--muted) / 0.5); font-size: 14px; }
+.claudeLogin :global(.ic-field) { align-self: stretch; }
+.claudeLogin > div { align-self: stretch; }
+.provActions :global(.ic-btn) { min-height: 32px; font-size: 13px; padding: 0 12px; }
+
+.addKey { padding: 20px; display: flex; flex-direction: column; gap: 16px; border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.formActions { display: flex; justify-content: flex-end; gap: 8px; }
+.formActions :global(.ic-btn) { min-height: 36px; padding: 0 14px; }
+
+.duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+.panel { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.usage { display: flex; flex-direction: column; gap: 4px; }
+.usageRow { display: flex; font-size: 14px; gap: 8px; }
+.bar { height: 6px; border-radius: var(--radius); background: hsl(var(--muted)); overflow: hidden; }
+.bar > div { height: 100%; border-radius: var(--radius); }
+
+@media (max-width: 767px) {
+  .nav { display: none; }
+  .main { padding: 20px 16px; }
+  .duo { grid-template-columns: 1fr; }
+}

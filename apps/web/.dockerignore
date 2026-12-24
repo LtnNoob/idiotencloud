@@ -1,0 +1,5 @@
+node_modules
+.next
+docs/vorlagen-html
+dev/.state
+.env*

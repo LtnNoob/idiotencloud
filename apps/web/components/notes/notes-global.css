@@ -1,0 +1,3 @@
+/* Notizen: lila Suite-Leiste wie im Notes-Entwurf (nur hell). */
+html[data-app="notes"][data-mode="light"] .ic-suitebar { background: hsl(var(--tile-note)); border-bottom-color: hsl(var(--tile-note)); }
+@media (prefers-color-scheme: light) { html[data-app="notes"][data-mode="system"] .ic-suitebar { background: hsl(var(--tile-note)); border-bottom-color: hsl(var(--tile-note)); } }

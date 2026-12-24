@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<!-- Statische Vorschau von login.ftl (gleiches Markup und CSS, Texte aus messages_de.properties) – nur zur Kontrolle. -->
+<html lang="de" dir="ltr" class="ic-html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Anmelden · IdiotenCloud</title>
+  <link rel="icon" href="../idiotencloud/login/resources/img/favicon.svg" type="image/svg+xml">
+  <link href="../idiotencloud/login/resources/css/login.css" rel="stylesheet">
+</head>
+<body class="ic-body">
+<div class="ic-page">
+  <section class="ic-brand" aria-label="IdiotenCloud">
+    <div class="ic-logo">
+      <span class="ic-logo-tile" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>
+      </span>
+      <span class="ic-logo-name">IdiotenCloud</span>
+    </div>
+    <div class="ic-claim">
+      <h1>Mail, Dateien, Chat und Office auf eigenen Servern.</h1>
+      <p>Eine Anmeldung für alles, was dein Team jeden Tag nutzt.</p>
+    </div>
+    <ul class="ic-apps">
+      <li><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zm20 1-10 6L2 7"/></svg></span>Mail &amp; Kalender</li>
+      <li><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg></span>Dateien &amp; Websites</li>
+      <li><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"/></svg></span>Euro-Office</li>
+      <li><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>Chat &amp; Besprechungen</li>
+      <li><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>Aufgaben</li>
+      <li><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg></span>OpenCode</li>
+    </ul>
+    <p class="ic-brand-foot">Open Source · betrieben von der IdiotenCloud · deine Daten bleiben im eigenen Rechenzentrum</p>
+  </section>
+
+  <main class="ic-main">
+    <div class="ic-card">
+      <div class="ic-card-head">
+        <h2 id="kc-page-title">Anmelden</h2>
+        <p class="ic-subtitle">mit deinem Arbeitskonto</p>
+      </div>
+      <form id="kc-form-login" class="ic-form" action="#" method="post" novalidate>
+        <div class="ic-field">
+          <label for="username">E-Mail oder Benutzername</label>
+          <input id="username" name="username" type="text" class="ic-input" value="alex@wolke.example" autocomplete="username">
+        </div>
+        <div class="ic-field">
+          <span class="ic-field-row"><label for="password">Passwort</label><a href="#">Passwort vergessen?</a></span>
+          <input id="password" name="password" type="password" class="ic-input" value="beispielwert" autocomplete="current-password" autofocus>
+        </div>
+        <label class="ic-check"><input id="rememberMe" name="rememberMe" type="checkbox"> Auf diesem Gerät angemeldet bleiben</label>
+        <button id="kc-login" name="login" type="submit" class="ic-btn ic-btn-primary ic-btn-lg ic-btn-block">Anmelden</button>
+      </form>
+      <div class="ic-or"><span>oder</span></div>
+      <ul class="ic-social">
+        <li>
+          <a class="ic-btn ic-btn-secondary ic-btn-lg ic-btn-block" href="#">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18v3h4v-2h2v-2h2l1.4-1.4A6.5 6.5 0 1 0 7.4 11.4z"/><circle cx="16.5" cy="7.5" r="1.5"/></svg>
+            Mit AD anmelden
+          </a>
+        </li>
+      </ul>
+      <p class="ic-note">Nächster Schritt: Bestätigung mit deiner Authenticator-App</p>
+    </div>
+    <div class="ic-footer">
+      <label class="ic-lang">Sprache
+        <select id="ic-locale" aria-label="Sprache"><option selected>Deutsch</option><option>English</option></select>
+      </label>
+      <a href="#">Datenschutz</a>
+      <a href="#">Hilfe</a>
+      <span>Identität: Keycloak</span>
+    </div>
+  </main>
+</div>
+</body>
+</html>

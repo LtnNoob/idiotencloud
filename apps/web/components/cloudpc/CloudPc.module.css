@@ -1,0 +1,94 @@
+.page {
+  /* volle verfügbare Breite bis zur Grenze – sonst richtet sich die Seite nach ihrem breitesten Inhalt */
+  width: 100%;
+  box-sizing: border-box;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.key {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.input {
+  width: 100%;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Mit Bildschirm braucht die Seite die ganze Breite */
+.wide {
+  max-width: 100rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 28rem;
+}
+
+/* Kette der Anmeldungen: erledigt / jetzt / offen */
+.steps {
+  margin: 0;
+  padding-left: 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.steps li[data-schritt="jetzt"] {
+  font-weight: 600;
+}
+
+.steps li[data-schritt="offen"] {
+  opacity: 0.6;
+}
+
+.note {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* Fläche für den Bildschirm: nimmt die Tastatur, sobald sie den Fokus hat (tabIndex) */
+.screen {
+  position: relative;
+  overflow: hidden;
+  max-width: 100%;
+  background: #000;
+  border-radius: 6px;
+  outline: none;
+}
+
+.screen[data-zustand="aus"] {
+  height: 0;
+}
+
+.screen:focus-visible {
+  box-shadow: 0 0 0 2px currentColor;
+}
+
+.screen:fullscreen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0;
+}

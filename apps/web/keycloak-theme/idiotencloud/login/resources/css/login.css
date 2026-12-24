@@ -1,0 +1,158 @@
+/* IdiotenCloud – Login-Theme. Tokens aus design/tokens.json ("Cloud Panel Classic") als HSL-Tripel,
+   hell als Referenz, dunkel ("Stahl-Nacht") per prefers-color-scheme. Nur logische Eigenschaften (RTL). */
+
+@font-face { font-family: "Barlow"; font-style: normal; font-weight: 400; font-display: swap; src: url("../fonts/barlow-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Barlow"; font-style: normal; font-weight: 400; font-display: swap; src: url("../fonts/barlow-latin-ext-400-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow"; font-style: normal; font-weight: 500; font-display: swap; src: url("../fonts/barlow-latin-500-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Barlow"; font-style: normal; font-weight: 500; font-display: swap; src: url("../fonts/barlow-latin-ext-500-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow"; font-style: normal; font-weight: 600; font-display: swap; src: url("../fonts/barlow-latin-600-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Barlow"; font-style: normal; font-weight: 600; font-display: swap; src: url("../fonts/barlow-latin-ext-600-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow"; font-style: normal; font-weight: 700; font-display: swap; src: url("../fonts/barlow-latin-700-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Barlow"; font-style: normal; font-weight: 700; font-display: swap; src: url("../fonts/barlow-latin-ext-700-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow Condensed"; font-style: normal; font-weight: 500; font-display: swap; src: url("../fonts/barlow-condensed-latin-500-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Barlow Condensed"; font-style: normal; font-weight: 500; font-display: swap; src: url("../fonts/barlow-condensed-latin-ext-500-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow Condensed"; font-style: normal; font-weight: 600; font-display: swap; src: url("../fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Barlow Condensed"; font-style: normal; font-weight: 600; font-display: swap; src: url("../fonts/barlow-condensed-latin-ext-600-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+:root {
+  color-scheme: light;
+  --background: 240 5% 95%;
+  --foreground: 200 5% 12%;
+  --card: 0 0% 100%;
+  --muted: 240 6% 91%;
+  --muted-foreground: 240 2% 37%;
+  --primary: 210 30% 50%;
+  --primary-strong: 210 30% 42%;
+  --primary-foreground: 0 0% 100%;
+  --link: 210 35% 42%;
+  --link-hover: 210 36% 30%;
+  --border: 240 3% 84%;
+  --input: 240 3% 80%;
+  --danger: 4 62% 47%;
+  --warning: 34 85% 38%;
+  --success: 145 55% 33%;
+  --info: 210 35% 42%;
+  --brand-bg: 210 36% 18%;
+  --brand-fg: 210 60% 92%;
+  --brand-muted: 210 30% 78%;
+  --brand-foot: 210 30% 70%;
+  --brand-tile: 210 30% 50%;
+  --shadow-lg: 0 3px 10px rgba(43, 43, 45, 0.16);
+  --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Barlow Condensed", "Barlow", ui-sans-serif, sans-serif;
+  --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: 210 20% 8%;
+    --foreground: 210 16% 91%;
+    --card: 210 19% 11.5%;
+    --muted: 210 16% 16%;
+    --muted-foreground: 210 12% 66%;
+    --primary: 210 45% 62%;
+    --primary-strong: 210 45% 62%;
+    --primary-foreground: 210 30% 10%;
+    --link: 210 45% 72%;
+    --link-hover: 210 50% 78%;
+    --border: 210 16% 20%;
+    --input: 210 16% 24%;
+    --danger: 4 70% 62%;
+    --warning: 38 85% 56%;
+    --success: 145 50% 50%;
+    --info: 205 55% 62%;
+    --brand-bg: 210 36% 12%;
+    --shadow-lg: 0 4px 14px rgba(0, 0, 0, 0.45);
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body { background: hsl(var(--background)); color: hsl(var(--foreground)); font-family: var(--font-sans); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+a { color: hsl(var(--link)); text-decoration: none; }
+a:hover { color: hsl(var(--link-hover)); }
+:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
+h1, h2, p { margin: 0; }
+
+.ic-page { min-height: 100vh; display: flex; flex-wrap: wrap; }
+
+/* Markenspalte */
+.ic-brand { flex: 1 1 420px; background: hsl(var(--brand-bg)); color: hsl(var(--brand-fg)); padding: 56px 64px; display: flex; flex-direction: column; gap: 40px; }
+.ic-logo { display: flex; align-items: center; gap: 12px; }
+.ic-logo-tile { width: 44px; height: 44px; border-radius: 7px; background: hsl(var(--brand-tile)); color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
+.ic-logo-name { font-size: 22px; font-weight: 700; color: #fff; }
+.ic-claim { display: flex; flex-direction: column; gap: 14px; max-width: 460px; }
+.ic-claim h1 { font-family: var(--font-heading); font-size: 3rem; line-height: 1.02; font-weight: 600; color: #fff; }
+.ic-claim p { font-size: 16px; color: hsl(var(--brand-muted)); }
+.ic-apps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; max-width: 460px; font-size: 14px; }
+.ic-apps li { display: flex; align-items: center; gap: 10px; }
+.ic-apps span { width: 28px; height: 28px; flex: none; border-radius: 4px; background: rgba(255, 255, 255, 0.1); color: #fff; display: flex; align-items: center; justify-content: center; }
+.ic-apps svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ic-brand-foot { margin-block-start: auto; font-size: 12px; color: hsl(var(--brand-foot)); }
+
+/* Anmeldekarte */
+.ic-main { flex: 999 1 480px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 24px; gap: 20px; }
+.ic-card { width: 100%; max-width: 400px; background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 7px; box-shadow: var(--shadow-lg); padding: 32px; display: flex; flex-direction: column; gap: 18px; }
+.ic-card-head h2 { font-family: var(--font-heading); font-size: 2rem; line-height: 1.05; font-weight: 600; }
+.ic-subtitle { margin-block-start: 4px; font-size: 14px; color: hsl(var(--muted-foreground)); }
+.ic-form { display: flex; flex-direction: column; gap: 18px; }
+.ic-field, .ic-group { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 500; }
+.ic-field label, .ic-label { font-size: 13px; font-weight: 500; }
+.ic-field-row { display: flex; justify-content: space-between; gap: 12px; }
+.ic-field-row a { font-weight: 400; }
+.ic-input, input[type="text"], input[type="email"], input[type="password"], select, textarea {
+  font: inherit; font-size: 15px; font-weight: 400; padding: 9px 12px; border: 1px solid hsl(var(--input)); border-radius: 4px;
+  background: hsl(var(--card)); color: hsl(var(--foreground)); width: 100%;
+}
+.ic-input:focus, input:focus, select:focus, textarea:focus { outline: none; border-color: hsl(var(--primary)); box-shadow: 0 0 0 3px hsl(var(--primary) / 0.2); }
+.ic-input[aria-invalid="true"] { border-color: hsl(var(--danger)); }
+.ic-input-code { font-family: var(--font-code); font-size: 22px; letter-spacing: 0.3em; text-align: center; }
+.ic-field-error { font-size: 13px; font-weight: 400; color: hsl(var(--danger)); }
+.ic-hint { font-size: 12px; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.ic-check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.ic-check input { width: 16px; height: 16px; margin: 0; accent-color: hsl(var(--primary-strong)); }
+
+.ic-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 16px; border: 1px solid transparent; border-radius: 4px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; text-decoration: none; }
+.ic-btn-lg { min-height: 44px; font-size: 15px; }
+.ic-btn-block { width: 100%; }
+.ic-btn-primary, input[type="submit"] { background: hsl(var(--primary-strong)); color: hsl(var(--primary-foreground)); font-weight: 600; }
+.ic-btn-primary:hover { background: hsl(var(--primary-strong) / 0.9); color: hsl(var(--primary-foreground)); }
+.ic-btn-secondary { background: hsl(var(--card)); border-color: hsl(var(--input)); color: hsl(var(--foreground)); }
+.ic-btn-secondary:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
+.ic-linkbtn { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: hsl(var(--link)); cursor: pointer; }
+.ic-or { display: flex; align-items: center; gap: 10px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.ic-or::before, .ic-or::after { content: ""; flex: 1; height: 1px; background: hsl(var(--border)); }
+.ic-social { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ic-note { font-size: 12px; color: hsl(var(--muted-foreground)); text-align: center; }
+.ic-info { font-size: 13px; text-align: center; }
+.ic-attempted { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 4px; background: hsl(var(--muted)); font-size: 14px; }
+.ic-attempted-name { font-weight: 600; overflow-wrap: anywhere; }
+.ic-attempted a { font-size: 13px; }
+.ic-alert { padding: 10px 12px; border-radius: 4px; border: 1px solid hsl(var(--info) / 0.3); background: hsl(var(--info) / 0.08); font-size: 14px; }
+.ic-alert-error { border-color: hsl(var(--danger) / 0.35); background: hsl(var(--danger) / 0.08); color: hsl(var(--danger)); }
+.ic-alert-warning { border-color: hsl(var(--warning) / 0.4); background: hsl(var(--warning) / 0.08); }
+.ic-alert-success { border-color: hsl(var(--success) / 0.35); background: hsl(var(--success) / 0.08); }
+.ic-otp-choice { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ic-otp-choice legend { font-size: 13px; font-weight: 500; margin-block-end: 4px; }
+.ic-otp-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid hsl(var(--input)); border-radius: 4px; font-size: 14px; cursor: pointer; }
+.ic-otp-item:has(input:checked) { border-color: hsl(var(--primary)); background: hsl(var(--primary) / 0.06); }
+.ic-buttons, .ic-options, .ic-buttons-wrap, .ic-options-wrap { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+
+/* Standardseiten von Keycloak (Passwort vergessen, OTP einrichten …) im gleichen Rahmen */
+.ic-card form:not(.ic-form):not(.ic-another) { display: flex; flex-direction: column; gap: 14px; }
+.ic-card ol, .ic-card ul:not(.ic-social) { padding-inline-start: 20px; margin: 0; font-size: 14px; }
+.ic-card img { max-width: 100%; height: auto; }
+
+/* Fusszeile */
+.ic-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 16px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.ic-lang { display: flex; align-items: center; gap: 6px; }
+.ic-lang select { width: auto; font-size: 13px; padding: 4px 6px; }
+
+@media (max-width: 767px) {
+  .ic-brand { padding: 28px 20px; gap: 20px; flex-basis: 100%; }
+  .ic-claim h1 { font-size: 2rem; }
+  .ic-apps, .ic-brand-foot { display: none; }
+  .ic-main { padding: 24px 16px 32px; justify-content: flex-start; }
+  .ic-card { padding: 24px 20px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; animation-duration: .01ms !important; } }

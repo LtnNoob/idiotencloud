@@ -1,0 +1,135 @@
+/* Hülle nach dem Workspace-Entwurf: Suite-Leiste (48 px), App-Leiste (68 px), Handy-Leiste unten. */
+
+/* clip statt nur hidden: auch Anker-Sprünge dürfen die Hülle nicht verschieben (sonst rutschen Leisten aus dem Bild) */
+.ic-shell { position: relative; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; overflow: clip; }
+
+.ic-suitebar {
+  flex: none; min-height: var(--suitebar-height); display: flex; align-items: center; gap: 8px;
+  padding-inline-end: 8px; background: hsl(var(--suitebar)); color: hsl(var(--suitebar-foreground));
+  border-bottom: 1px solid hsl(var(--suitebar-border)); position: relative; z-index: 30;
+}
+.ic-waffle { width: 48px; height: 48px; flex: none; display: flex; align-items: center; justify-content: center; color: inherit; }
+.ic-waffle:hover, .ic-waffle[aria-expanded="true"] { background: hsl(var(--suitebar-hover)); }
+.ic-product { font-size: 16px; font-weight: 600; padding-inline-end: 16px; white-space: nowrap; color: inherit; }
+.ic-product:hover { color: inherit; }
+/* Handy zeigt nur den App-Namen (ProductTitle in Shell.tsx), der volle Name bleibt für Screenreader */
+.ic-product-short { display: none; }
+.ic-search {
+  flex: 1 1 280px; max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: 8px; min-width: 0;
+  background: hsl(var(--suitebar-search)); border-radius: var(--radius-md); padding: 5px 10px; color: hsl(var(--muted-foreground));
+}
+html[data-mode="dark"] .ic-search { border: 1px solid hsl(var(--border)); }
+@media (prefers-color-scheme: dark) { html[data-mode="system"] .ic-search { border: 1px solid hsl(var(--border)); } }
+.ic-search svg { flex: none; }
+.ic-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 14px; color: hsl(var(--suitebar-search-foreground)); }
+.ic-search input::placeholder { color: hsl(var(--muted-foreground)); }
+.ic-search:focus-within { box-shadow: 0 0 0 2px hsl(var(--suitebar-foreground) / 0.6); }
+.ic-suitebar-actions { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.ic-ocbtn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; margin-inline-end: 4px;
+  border: 1px solid hsl(var(--suitebar-foreground) / 0.55); border-radius: var(--radius-md); color: inherit; font-size: 13px; font-weight: 500;
+}
+.ic-ocbtn:hover, .ic-ocbtn.is-on { background: hsl(var(--suitebar-foreground) / 0.2); color: inherit; }
+html[data-mode="dark"] .ic-ocbtn { border-color: hsl(var(--border)); }
+.ic-barbtn { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: inherit; border-radius: var(--radius-md); }
+.ic-barbtn svg { width: 18px; height: 18px; }
+.ic-barbtn:hover { background: hsl(var(--suitebar-hover)); color: inherit; }
+.ic-me {
+  width: 32px; height: 32px; margin: 0 6px; flex: none; border: 2px solid hsl(var(--avatar-ring)); border-radius: 50%;
+  background: hsl(var(--avatar-bg)); color: #fff; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center;
+}
+.ic-barlink { display: inline-flex; align-items: center; min-height: 36px; padding: 0 10px; color: inherit; font-size: 13px; border-radius: var(--radius-md); }
+.ic-barlink:hover { color: inherit; background: hsl(var(--suitebar-hover)); }
+.ic-suitebar :focus-visible { outline-color: hsl(var(--suitebar-foreground)); }
+
+/* App-Starter */
+.ic-launcher {
+  position: absolute; top: var(--suitebar-height); inset-inline-start: 0; z-index: 40; width: 392px; max-width: calc(100% - 16px);
+  max-height: calc(100dvh - var(--suitebar-height) - 8px); overflow-y: auto;
+  background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-top: 0; border-end-end-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg); padding: 16px; display: flex; flex-direction: column; gap: 12px; animation: ic-fade .12s ease-out;
+}
+.ic-launcher-head { display: flex; align-items: center; justify-content: space-between; }
+.ic-launcher-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.ic-launcher-app { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px; border-radius: var(--radius-md); color: hsl(var(--foreground)); font-size: 13px; text-align: center; }
+.ic-launcher-app:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
+.ic-launcher-recent { border-top: 1px solid hsl(var(--border)); padding-top: 12px; display: flex; flex-direction: column; gap: 2px; }
+.ic-launcher-file { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 4px; border-radius: var(--radius-md); color: hsl(var(--foreground)); font-size: 14px; }
+.ic-launcher-file:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
+
+/* Körper: App-Leiste + Inhalt */
+.ic-body { flex: 1; display: flex; min-height: 0; }
+.ic-rail {
+  flex: 0 0 var(--rail-width); background: hsl(var(--rail-bg)); border-inline-end: 1px solid hsl(var(--border));
+  display: flex; flex-direction: column; padding: 6px 0; gap: 2px; overflow-y: auto;
+}
+.ic-railitem {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px;
+  font-size: 11px; color: hsl(var(--muted-foreground)); text-align: center; line-height: 1.2; word-break: break-word;
+}
+.ic-railitem:hover { color: hsl(var(--foreground)); background: hsl(var(--muted) / 0.6); }
+.ic-railitem.is-active { color: hsl(var(--primary-text)); font-weight: 600; }
+.ic-railitem.is-active::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: hsl(var(--primary-strong)); }
+.ic-main { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; outline: none; }
+
+/* Handy-Leiste unten */
+.ic-mobilenav { display: none; }
+.ic-mobile-only { display: none; }
+
+@media (max-width: 767px) {
+  .ic-rail { display: none; }
+  .ic-hide-sm { display: none !important; }
+  /* Handy nach Mobile-Entwurf: Produkt + Konto oben, Suche als runde Zeile darunter (Start) bzw. aufklappbar */
+  .ic-suitebar { flex-wrap: wrap; }
+  .ic-product { flex: 1; min-width: 0; font-size: 17px; font-weight: 700; padding-inline-end: 4px; overflow: hidden; text-overflow: ellipsis; }
+  .ic-product-full { display: none; }
+  .ic-product-short { display: inline; }
+  .ic-search { display: none; }
+  .ic-suitebar.is-home .ic-search, .ic-suitebar.is-searching .ic-search {
+    display: flex; order: 10; flex: 1 1 100%; max-width: none; margin: 0 12px 12px; padding: 9px 14px; border-radius: 999px;
+  }
+  .ic-ocbtn { display: none; }
+  .ic-mobile-only { display: flex; }
+  /* Mail auf dem Handy wie im Mobile-Entwurf: helle Leiste (weiss mit Haarlinie) statt Stahl */
+  .ic-suitebar.is-app-mail { background: hsl(var(--card)); color: hsl(var(--foreground)); border-bottom-color: hsl(var(--border)); }
+  .ic-suitebar.is-app-mail .ic-waffle:hover, .ic-suitebar.is-app-mail .ic-waffle[aria-expanded="true"],
+  .ic-suitebar.is-app-mail .ic-barbtn:hover { background: hsl(var(--muted)); }
+  .ic-suitebar.is-app-mail :focus-visible { outline-color: hsl(var(--ring)); }
+  .ic-suitebar.is-app-mail .ic-search { background: hsl(var(--muted)); }
+  .ic-suitebar.is-app-mail .ic-search:focus-within { box-shadow: 0 0 0 2px hsl(var(--ring) / 0.6); }
+  .ic-mobilenav {
+    flex: none; display: grid; grid-template-columns: repeat(5, 1fr); background: hsl(var(--card)); border-top: 1px solid hsl(var(--border));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .ic-mobilenav a, .ic-mobilenav button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px;
+    font-size: 11px; color: hsl(var(--muted-foreground));
+  }
+  .ic-mobilenav .is-active { color: hsl(var(--primary-text)); font-weight: 600; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .ic-product { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* Seitenaufbau einer App (Spalten) */
+.ic-page { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.ic-page-pad { padding: 32px 40px; }
+@media (max-width: 767px) { .ic-page-pad { padding: 20px 16px; } }
+.ic-columns { flex: 1; display: flex; min-height: 0; }
+.ic-commandbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 12px 8px; background: hsl(var(--surface-elevated)); border-bottom: 1px solid hsl(var(--border)); }
+
+/* Assistent (rechte Spalte) */
+.ic-assistant { flex: 1 1 340px; max-width: 400px; min-width: 300px; background: hsl(var(--card)); border-inline-start: 1px solid hsl(var(--border)); display: flex; flex-direction: column; min-height: 0; }
+.ic-assistant-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid hsl(var(--border)); }
+.ic-assistant-logo { width: 32px; height: 32px; flex: none; border-radius: var(--radius-md); background: hsl(var(--tile-code)); color: #fff; display: flex; align-items: center; justify-content: center; }
+html[data-mode="dark"] .ic-assistant-logo { background: hsl(var(--foreground)); color: hsl(var(--background)); }
+.ic-assistant-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
+.ic-bubble-me { align-self: flex-end; max-width: 85%; background: hsl(var(--primary) / 0.1); border: 1px solid hsl(var(--primary) / 0.3); border-radius: var(--radius-xl); padding: 8px 12px; }
+.ic-assistant-form { padding: 12px 16px 16px; border-top: 1px solid hsl(var(--border)); display: flex; flex-direction: column; gap: 8px; }
+.ic-chip { font-size: 12px; padding: 2px 8px; border-radius: var(--radius-sm); background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); }
+.ic-prompt { display: flex; align-items: flex-end; gap: 8px; border: 1px solid hsl(var(--input)); border-radius: var(--radius-md); padding: 6px; padding-inline-start: 10px; }
+.ic-prompt textarea { flex: 1; min-width: 0; border: 0; outline: none; resize: none; background: transparent; font-size: 14px; }
+.ic-prompt:focus-within { border-color: hsl(var(--ring)); box-shadow: var(--focus-input); }
+@media (max-width: 1023px) {
+  .ic-assistant { position: fixed; inset-block: var(--suitebar-height) 0; inset-inline-end: 0; width: min(400px, 100vw); max-width: none; z-index: 25; box-shadow: var(--shadow-lg); }
+}

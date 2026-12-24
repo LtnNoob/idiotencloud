@@ -1,0 +1,197 @@
+/* Mail nach design/workspace/project/Mail.dc.html (Maße aus dem Entwurf), Farben nur über Tokens, logische Eigenschaften. */
+.app { flex: 1; display: flex; min-height: 0; }
+.main { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; min-height: 0; position: relative; }
+
+/* Reiter + Befehlsleiste */
+.ribbon { flex: none; background: hsl(var(--card)); border-bottom: 1px solid hsl(var(--border)); }
+.ribbonTabs { padding: 0 12px; gap: 4px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 12px 8px; background: hsl(var(--surface-elevated)); border-top: 1px solid hsl(var(--border-subtle)); }
+.toolbar :global(.ic-cmd[aria-pressed="true"]) { background: hsl(var(--primary) / 0.12); }
+.newMail { padding: 0 14px; }
+
+/* Spalten */
+.columns { flex: 1; display: flex; min-height: 0; }
+.folders { flex: 1 1 220px; max-width: 320px; min-width: 200px; }
+.listCol { flex: 1 1 360px; min-width: 300px; display: flex; flex-direction: column; min-height: 0; background: hsl(var(--card)); border-inline-end: 1px solid hsl(var(--border)); }
+.readingCol { flex: 2 1 460px; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: hsl(var(--card)); }
+
+/* Ordnerspalte */
+.folderRow { position: relative; display: flex; align-items: center; }
+.folderRow > :global(.ic-navitem) { flex: 1; min-width: 0; }
+.twisty { width: 20px; height: 34px; flex: none; display: flex; align-items: center; justify-content: center; color: hsl(var(--muted-foreground)); border-radius: var(--radius-sm); }
+.twisty svg { width: 14px; height: 14px; }
+.twisty:hover { color: hsl(var(--foreground)); }
+.twistySpace { width: 20px; flex: none; }
+.folderMore { position: absolute; inset-inline-end: 2px; opacity: 0; }
+.folderRow:hover .folderMore, .folderMore:focus-visible { opacity: 1; background: hsl(var(--muted)); }
+
+/* Liste */
+.list { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.listHead { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid hsl(var(--border)); }
+.listTabs { flex: 1; }
+/* Ordnertitel: am Desktop nur für Screenreader, auf dem Handy sichtbar wie im Mobile-Entwurf */
+.listTitle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+.searchInfo { padding: 8px 16px; font-size: 13px; color: hsl(var(--muted-foreground)); border-bottom: 1px solid hsl(var(--border-subtle)); }
+.listScroll { flex: 1; overflow-y: auto; min-height: 0; outline: none; }
+.group { padding: 10px 16px 4px; font-size: 12px; font-weight: 600; color: hsl(var(--muted-foreground)); }
+.row { position: relative; display: flex; gap: 10px; padding: 10px 16px; color: hsl(var(--foreground)); border-bottom: 1px solid hsl(var(--border-subtle)); cursor: default; outline: none; }
+.row:hover { background: hsl(var(--muted) / 0.55); }
+.row:focus-visible { box-shadow: inset 0 0 0 2px hsl(var(--ring)); }
+.rowSelected, .rowSelected:hover { background: hsl(var(--primary) / 0.08); }
+.rowSelected::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: hsl(var(--primary-strong)); }
+.rowText { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.rowLine { display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0; }
+.rowFrom { flex: 1; }
+.rowSubject { flex: 1; }
+.rowUnread .rowFrom { font-weight: 600; }
+.rowUnread .rowSubject { font-weight: 600; color: hsl(var(--primary-text)); }
+.draftTag { color: hsl(var(--danger)); font-weight: 500; }
+.important { color: hsl(var(--danger)); font-weight: 700; margin-inline-end: 4px; }
+.convCount { font-size: 12px; color: hsl(var(--muted-foreground)); background: hsl(var(--muted)); border-radius: var(--radius-sm); padding: 0 6px; }
+.rowIcon { width: 14px; height: 14px; flex: none; color: hsl(var(--muted-foreground)); }
+.rowFlag { color: hsl(var(--danger)); fill: hsl(var(--danger) / 0.15); }
+.rowTime { font-size: 12px; color: hsl(var(--muted-foreground)); white-space: nowrap; flex: none; }
+.rowPreview { font-size: 13px; color: hsl(var(--muted-foreground)); }
+.rowActions { position: absolute; inset-inline-end: 12px; top: 6px; display: none; gap: 2px; background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: var(--radius-md); box-shadow: var(--shadow); padding: 2px; }
+.row:hover .rowActions { display: flex; }
+.more { padding: 8px; display: flex; justify-content: center; }
+.autoBanner { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 13px; background: hsl(var(--info) / 0.08); border-bottom: 1px solid hsl(var(--info) / 0.25); }
+.autoBanner svg { width: 16px; height: 16px; color: hsl(var(--info)); flex: none; }
+.autoBanner span { flex: 1; }
+
+/* Lesebereich */
+.reading { flex: 1; display: flex; flex-direction: column; min-height: 0; background: hsl(var(--card)); }
+.readingHead { flex: none; display: flex; align-items: center; gap: 8px; padding: 20px 24px 12px; border-bottom: 1px solid hsl(var(--border-subtle)); }
+.subject { flex: 1; min-width: 0; font-family: var(--font-heading); font-size: 1.6rem; line-height: 1.15; font-weight: 600; overflow-wrap: anywhere; }
+.flagMark { width: 18px; height: 18px; color: hsl(var(--danger)); flex: none; }
+.scroll { flex: 1; overflow-y: auto; min-height: 0; padding-bottom: 24px; }
+.readingCard { margin: 16px 24px 0; padding: 16px; border: 1px solid hsl(var(--border)); border-radius: var(--radius-xl); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 16px; background: hsl(var(--card)); }
+.sender { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.senderText { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.senderName { font-size: 14px; font-weight: 600; overflow-wrap: break-word; }
+/* Adresse als Ganzes in die nächste Zeile statt mitten im Wort (am Bindestrich) zu brechen; zu lang -> gekürzt */
+.senderAddr { display: inline-block; max-width: 100%; margin-inline-start: .3em; vertical-align: bottom; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.senderActions { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.date { font-size: 12px; color: hsl(var(--muted-foreground)); padding-inline-start: 6px; white-space: nowrap; }
+.attachments { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.attachment { display: flex; align-items: center; gap: 2px; min-width: 220px; max-width: 320px; padding: 4px; padding-inline-start: 12px; border: 1px solid hsl(var(--border)); border-radius: var(--radius-md); }
+.attMain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 0; color: hsl(var(--foreground)); }
+.attMain:hover { color: hsl(var(--foreground)); }
+a.attMain:hover .attText > span:first-child { text-decoration: underline; }
+.attText { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; font-size: 14px; }
+.remoteBanner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: var(--radius-md); background: hsl(var(--muted)); font-size: 13px; }
+.remoteBanner svg { width: 16px; height: 16px; color: hsl(var(--muted-foreground)); flex: none; }
+.remoteBanner span { flex: 1; }
+.body { max-width: 680px; }
+.replyRow { display: flex; flex-wrap: wrap; gap: 8px; }
+.thread { margin: 16px 24px 0; display: flex; flex-direction: column; gap: 4px; }
+.threadItem { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid hsl(var(--border-subtle)); border-radius: var(--radius-md); text-align: start; }
+.threadItem:hover { background: hsl(var(--muted) / 0.6); }
+.threadText { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; line-height: 1.3; }
+.textPreview { margin: 0; white-space: pre-wrap; font-family: var(--font-code); font-size: 13px; max-height: 70vh; overflow: auto; }
+
+/* Einladung */
+.invite { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid hsl(var(--primary) / 0.3); background: hsl(var(--primary) / 0.06); border-radius: var(--radius-md); }
+.inviteIcon { width: 36px; height: 36px; flex: none; border-radius: var(--radius-md); background: hsl(var(--tile-doc)); color: #fff; display: flex; align-items: center; justify-content: center; }
+.inviteIcon svg { width: 18px; height: 18px; }
+.inviteBody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.inviteTitle { font-size: 15px; font-weight: 600; }
+.inviteMeta { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.inviteActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.inviteActions :global(.ic-btn[aria-pressed="true"]) { box-shadow: var(--shadow-strong); }
+
+/* Verfassen */
+.composer { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; background: hsl(var(--card)); }
+.dropping { box-shadow: inset 0 0 0 2px hsl(var(--primary)); }
+.dropHint { position: absolute; inset: 8px; display: flex; align-items: center; justify-content: center; border: 2px dashed hsl(var(--primary)); border-radius: var(--radius-xl); background: hsl(var(--primary) / 0.06); font-size: 15px; font-weight: 600; color: hsl(var(--primary-text)); pointer-events: none; }
+.composerHead { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px 24px; padding-inline: 24px 16px; }
+.composerTitle { flex: 1; font-family: var(--font-heading); font-size: 1.35rem; font-weight: 600; }
+.composerBar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 16px 8px 24px; padding-inline: 24px 16px; border-bottom: 1px solid hsl(var(--border-subtle)); }
+.composerFields { flex: none; display: flex; flex-direction: column; padding: 4px 16px 0 24px; padding-inline: 24px 16px; }
+.field { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid hsl(var(--border-subtle)); }
+.field > :global(.ic-people), .field > input { flex: 1; min-width: 0; }
+.fieldLabel { flex: none; width: 64px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.ccToggle { flex: none; font-size: 13px; color: hsl(var(--link)); padding: 4px 6px; }
+.subjectInput { border-color: transparent; padding-inline: 6px; }
+.subjectInput:hover { border-color: hsl(var(--input)); }
+.composerBody { flex: 1; overflow-y: auto; min-height: 0; padding: 8px 16px 24px 24px; padding-inline: 24px 16px; display: flex; flex-direction: column; gap: 10px; }
+.progress { display: block; height: 4px; margin-top: 4px; border-radius: var(--radius); background: hsl(var(--muted)); overflow: hidden; width: 160px; }
+.progress span { display: block; height: 100%; background: hsl(var(--primary)); transition: width .2s ease; }
+.editor { border: 1px solid hsl(var(--border)); border-radius: var(--radius-md); display: flex; flex-direction: column; min-height: 220px; }
+.editorTools { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-bottom: 1px solid hsl(var(--border-subtle)); background: hsl(var(--surface-elevated)); border-start-start-radius: var(--radius-md); border-start-end-radius: var(--radius-md); }
+.editorArea { flex: 1; min-height: 200px; padding: 12px 14px; font-size: 15px; line-height: 1.6; outline: none; overflow-wrap: anywhere; }
+.editorArea:focus { box-shadow: inset 0 0 0 2px hsl(var(--ring) / 0.5); }
+.editorArea:empty::before { content: attr(data-placeholder); color: hsl(var(--muted-foreground)); }
+.editorArea blockquote { margin: 0; margin-inline-start: .8em; padding-inline-start: .8em; border-inline-start: 3px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); }
+.editorArea a { color: hsl(var(--link)); text-decoration: underline; }
+.quote { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.quoteBody { width: 100%; padding: 12px; border: 1px solid hsl(var(--border-subtle)); border-radius: var(--radius-md); background: #fff; }
+
+/* Tastenkürzel */
+.keys { margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.keys > div { display: flex; gap: 12px; align-items: baseline; }
+.keys dt { width: 120px; flex: none; }
+.keys dd { margin: 0; }
+.keys kbd { font-family: var(--font-code); font-size: 12px; padding: 2px 6px; border: 1px solid hsl(var(--border)); border-bottom-width: 2px; border-radius: var(--radius-sm); background: hsl(var(--surface-elevated)); }
+
+/* Schmale Bildschirme */
+.fab { display: none; }
+.folderSwitch { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 40px; font: inherit; color: inherit; text-align: start; border-radius: var(--radius-md); padding-inline: 2px 6px; }
+.folderSwitch:hover { background: hsl(var(--muted)); }
+.folderSwitch:focus-visible { box-shadow: 0 0 0 2px hsl(var(--ring)); }
+.folderSwitch > svg { flex: none; width: 20px; height: 20px; color: hsl(var(--muted-foreground)); }
+.folderSwitch > svg:last-child { width: 16px; height: 16px; }
+.drawerBackdrop { display: none; }
+@media (max-width: 1279px) { .folders { flex-basis: 200px; } }
+/* Handy + Tablet: Ordnerleiste als Schublade von der Startseite, geöffnet über den Ordnertitel (MailApp useCompact) */
+@media (max-width: 1023px) {
+  .folders {
+    position: fixed; z-index: 41; inset-block: var(--suitebar-height) 0; inset-inline-start: 0;
+    width: min(86vw, 320px); max-width: none; min-width: 0; padding-bottom: 24px;
+    box-shadow: var(--shadow-lg); transform: translateX(-105%); visibility: hidden;
+    transition: transform .2s ease, visibility 0s linear .2s;
+  }
+  :global([dir="rtl"]) .folders { transform: translateX(105%); }
+  .drawerOpen .folders { transform: none; visibility: visible; transition: transform .2s ease; }
+  .drawerBackdrop { display: block; position: fixed; inset: var(--suitebar-height) 0 0 0; z-index: 40; border: 0; padding: 0; background: hsl(0 0% 0% / 0.35); }
+  .folders :global(.ic-navitem) { min-height: 40px; }
+}
+@media (max-width: 1023px) and (min-width: 768px) {
+  .listTitle { position: static; width: auto; height: auto; overflow: visible; clip: auto; margin-inline-end: 8px; max-width: 45%; font-size: 15px; font-weight: 600; }
+}
+@media (prefers-reduced-motion: reduce) { .folders { transition: none !important; } }
+@media (max-width: 767px) {
+  .ribbon { display: none; }
+  .listCol { border: 0; min-width: 0; flex: 1; }
+  .row { padding: 12px 16px; }
+  .row :global(.ic-avatar) { width: 40px !important; height: 40px !important; }
+  .rowActions { display: none !important; }
+  /* Platz unter der Liste, damit der schwebende "Neu"-Knopf die letzte Nachricht nicht verdeckt */
+  .listScroll { padding-bottom: 88px; }
+  .listHead { flex-wrap: wrap; padding: 14px 16px 0; }
+  .listTitle { position: static; width: auto; height: auto; overflow: visible; clip: auto; flex-basis: 100%; padding: 0 0 8px; font-family: var(--font-heading); font-size: 1.75rem; line-height: 1.1; font-weight: 600; }
+  .overlay { position: fixed; inset: var(--suitebar-height) 0 0 0; z-index: 35; }
+  .readingHead { padding: 12px 12px 10px; }
+  .subject { font-size: 1.35rem; }
+  .readingCard { margin: 12px 12px 0; padding: 12px; }
+  .composerHead, .composerBar, .composerFields, .composerBody { padding-inline: 12px; }
+  .fab {
+    position: absolute; inset-inline-end: 18px; bottom: 18px; z-index: 20; display: inline-flex; align-items: center; gap: 8px;
+    height: 52px; padding: 0 22px; border-radius: 999px; background: hsl(var(--primary-strong)); color: hsl(var(--primary-foreground));
+    font-size: 15px; font-weight: 600; box-shadow: var(--shadow-lg);
+  }
+  .fab svg { width: 18px; height: 18px; }
+}
+
+/* Weitere E-Mail-Konten in der Ordnerleiste: Gruppe je Konto, Kopf klappt den Ordnerbaum auf und zu */
+.sharedSection { display: flex; flex-direction: column; }
+.sharedSection .accountGroup { padding-top: 4px; }
+.accountGroup { display: flex; flex-direction: column; padding-top: 10px; }
+.accountHead { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 30px; text-align: start; border-radius: var(--radius-sm); padding-inline-start: 4px; }
+.accountHead:hover { color: hsl(var(--foreground)); background: hsl(var(--muted)); }
+.accountHead svg { width: 14px; height: 14px; flex: none; }
+.accountHead > span { flex: 1; min-width: 0; }
+.accountWarn { color: hsl(var(--warning)); }
+.accountError { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.fromSelect { flex: 1; min-width: 0; }
+.remoteBar { display: flex; align-items: center; gap: 10px; padding: 6px 24px; font-size: 13px; color: hsl(var(--muted-foreground)); }

@@ -1,0 +1,32 @@
+/* Office-Kopfleiste nach Editor/Spreadsheet/Presentation-Entwurf: Farbe je Dokumentart. */
+.wrap { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: hsl(var(--background)); }
+.bar { --tone: 210 45% 32%; flex: none; min-height: 48px; display: flex; align-items: center; gap: 10px; padding-inline-end: 8px; background: hsl(var(--tone)); color: #fff; position: relative; z-index: 30; }
+.doc { --tone: 210 45% 32%; }
+.sheet { --tone: 145 55% 24%; }
+.slide { --tone: 14 65% 36%; }
+.waffle { width: 48px; height: 48px; flex: none; display: flex; align-items: center; justify-content: center; color: inherit; }
+.waffle:hover, .waffle[aria-expanded="true"] { background: rgba(255, 255, 255, 0.14); }
+.tile { width: 28px; height: 28px; flex: none; border-radius: var(--radius-md); background: #fff; color: hsl(var(--tone)); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; }
+.title { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.state { font-weight: 400; font-size: 12px; opacity: 0.85; }
+.where { font-size: 12px; color: rgba(255, 255, 255, 0.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.where:hover { color: #fff; text-decoration: underline; }
+.ghostBtn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px solid rgba(255, 255, 255, 0.55); border-radius: var(--radius-md); color: #fff; font-size: 13px; font-weight: 500; flex: none; }
+.ghostBtn:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.shareBtn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: var(--radius-md); background: #fff; color: hsl(var(--tone)); font-size: 13px; font-weight: 600; flex: none; }
+.shareBtn:hover { background: rgba(255, 255, 255, 0.9); }
+.shareBtn:disabled { opacity: .6; }
+.iconBtn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-md); color: #fff; flex: none; }
+.iconBtn:hover { background: rgba(255, 255, 255, 0.14); }
+.bar :global(.ic-me) { border-color: #fff; }
+.bar :focus-visible { outline-color: #fff; }
+.stage { flex: 1; min-height: 0; display: flex; position: relative; }
+.frame { flex: 1; width: 100%; border: 0; background: hsl(var(--card)); }
+.loading { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; }
+.error { flex: 1; display: flex; align-items: center; justify-content: center; }
+@media (max-width: 767px) {
+  .hideSm { display: none; }
+  .ghostBtn { padding: 0 8px; }
+  .where { display: none; }
+}

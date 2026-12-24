@@ -14,6 +14,38 @@ function cleanStyle(s: string): string {
   return s.replace(/expression\s*\(|javascript:|behaviou?r\s*:|-moz-binding|@import/gi, "");
 }
 
+/**
+ * Zeigt die Adresse auf die eigene Herkunft (auch relativ, ohne Schema oder mit vollem Namen)? Solche Adressen darf fremdes
+ * HTML nie laden: Der Browser schickte die Sitzung mit, und über /api/graph/… liefen Anfragen im Namen der Person.
+ */
+export function ownOrigin(url: string): boolean {
+  const v = url.trim();
+  if (/^(cid:|data:|mailto:|tel:|#)/i.test(v)) return false;
+  try {
+    return new URL(v, location.href).origin === location.origin;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Stile für die Anzeige: wie cleanStyle, dazu keine Schriften und Bildlisten aus Mails und url(…) nur für eingebettete
+ * Bilder (cid:, data:image/…) und fremde http(s)-Adressen. Maskierte Zeichen in url(…) werden nicht ausgewertet, sondern verworfen.
+ */
+function viewStyle(s: string): string {
+  return cleanStyle(s)
+    .replace(/@font-face/gi, "@x-font-face")
+    .replace(/image-set\s*\(/gi, "x-image-set(")
+    .replace(/url\s*\(\s*(["']?)([^"')]*)\1\s*\)?/gi, (_m, _q, u: string) => {
+      const v = u.trim();
+      if (v.includes("\\") || !/^(cid:|data:image\/(png|jpe?g|gif|webp);|https?:\/\/)/i.test(v) || ownOrigin(v)) return "url()";
+      return `url("${v.replace(/"/g, "%22")}")`;
+    });
+}
+
+/** <style>-Inhalt so maskieren, dass er das Element nie schliessen kann (kein "<" im Text). */
+const styleText = (s: string) => viewStyle(s).replace(/</g, "\\3c ");
+
 // Editor (im Dokument der Suite): nur Text- und Kastenformate. Kein position/z-index/transform/url()/behavior …,
 // damit ein fremder Entwurf weder die Seite überlagern (Phishing) noch Bilder nachladen (Zählpixel) kann.
 const EDITOR_CSS = new Set([
@@ -55,8 +87,10 @@ function walk(root: Element, strict: boolean, remote = true) {
       if (n.startsWith("on") || n === "srcdoc" || n === "formaction" || n === "xlink:href") { el.removeAttribute(a.name); continue; }
       if (strict && !EDITOR_ATTRS.has(n)) { el.removeAttribute(a.name); continue; }
       if ((n === "href" || n === "src" || n === "action" || n === "background" || n === "poster") && !SAFE_URL.test(a.value.trim())) { el.removeAttribute(a.name); continue; }
+      // Anzeige: nichts von der eigenen Herkunft nachladen (cid:-Bilder setzt HtmlBody erst nach dem Säubern ein)
+      if (!strict && (n === "src" || n === "background" || n === "poster" || n === "srcset" || n === "lowsrc" || n === "dynsrc") && (n === "srcset" || ownOrigin(a.value))) { el.removeAttribute(a.name); continue; }
       if (n === "style") {
-        const v = strict ? editorStyle(a.value) : cleanStyle(a.value);
+        const v = strict ? editorStyle(a.value) : viewStyle(a.value);
         if (v) el.setAttribute("style", v); else el.removeAttribute("style");
       }
     }
@@ -72,7 +106,12 @@ function walk(root: Element, strict: boolean, remote = true) {
 /** Für die Anzeige im iframe: Gefährliches entfernen, Stile behalten. Ergebnis: innerHTML des body + Stile des head. */
 export function sanitizeForView(html: string): { head: string; body: string } {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  const styles = Array.from(doc.querySelectorAll("style")).map((s) => `<style>${cleanStyle(s.textContent ?? "")}</style>`).join("");
+  // Nur <style> aus HTML selbst: In <svg>/<math> wird der Inhalt anders gelesen (Zeichen-Referenzen), und was dort als
+  // Text steht, könnte hier das Element schliessen und rohes HTML dahinter setzen. Beides wird ausgeschlossen.
+  const styles = Array.from(doc.querySelectorAll("style"))
+    .filter((s) => s.namespaceURI === "http://www.w3.org/1999/xhtml" && !s.closest("svg, math"))
+    .map((s) => `<style>${styleText(s.textContent ?? "")}</style>`).join("");
+  for (const s of Array.from(doc.querySelectorAll("style"))) s.remove();
   walk(doc.body, false);
   return { head: styles, body: doc.body.innerHTML };
 }

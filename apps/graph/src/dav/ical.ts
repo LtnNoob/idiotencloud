@@ -45,7 +45,7 @@ function parseLine(line: string): Prop | undefined {
     const eq = p.indexOf("=");
     if (eq < 0) { params.TYPE = params.TYPE ? `${params.TYPE},${p}` : p; continue; } // vCard 2.1: TEL;CELL
     const k = p.slice(0, eq).toUpperCase();
-    const v = p.slice(eq + 1).replace(/^"(.*)"$/, "$1");
+    const v = decodeParam(p.slice(eq + 1).replace(/^"(.*)"$/, "$1"));
     params[k] = params[k] ? `${params[k]},${v}` : v;
   }
   return { name, params, value };
@@ -89,20 +89,36 @@ function fold(line: string): string {
   return out.join("\r\n ");
 }
 
+// Steuerzeichen (CR, LF, sonstige C0 außer TAB, DEL) haben in einer Inhaltszeile nichts verloren: ein Zeilenumbruch
+// in einem Wert (Adresse, Telefonnummer, URL …) begänne sonst eine neue Eigenschaft oder Komponente. Textwerte maskieren
+// Zeilenumbrüche vorher selbst (escapeText: "\n"); was hier noch ankommt, wird entfernt.
+const CTRL = /[\u0000-\u0008\u000a-\u001f\u007f]/g;
+const clean = (s: string) => s.replace(CTRL, "");
+
+/** Parameterwert nach RFC 6868: "^" -> "^^", Zeilenumbruch -> "^n", Anführungszeichen -> "^'". */
 function quoteParam(v: string) {
-  return /[:;,]/.test(v) ? `"${v}"` : v;
+  const e = clean(v.replace(/\^/g, "^^").replace(/\r\n|\r|\n/g, "^n").replace(/"/g, "^'"));
+  return /[:;,]/.test(e) ? `"${e}"` : e;
+}
+function decodeParam(v: string) {
+  return v.includes("^") ? v.replace(/\^([n'^])/g, (_m, c: string) => (c === "n" ? "\n" : c === "'" ? '"' : "^")) : v;
+}
+
+/** Postfachadresse für ORGANIZER/ATTENDEE/Frei-Gebucht: ein "@", keine Leer-, Steuer- oder Trennzeichen. */
+export function isMailAddress(a: unknown): a is string {
+  return typeof a === "string" && a.length <= 254 && /^[^\s<>"(),;:\\@\u0000-\u001f\u007f]+@[\p{L}\p{N}](?:[\p{L}\p{N}.\-]*[\p{L}\p{N}])?$/u.test(a);
 }
 
 export function serialize(c: Comp): string {
   const lines: string[] = [];
   const walk = (k: Comp) => {
-    lines.push(`BEGIN:${k.name}`);
+    lines.push(`BEGIN:${clean(k.name)}`);
     for (const p of k.props) {
-      const ps = Object.entries(p.params).map(([n, v]) => `;${n}=${quoteParam(v)}`).join("");
-      lines.push(fold(`${p.name}${ps}:${p.value}`));
+      const ps = Object.entries(p.params).map(([n, v]) => `;${clean(n)}=${quoteParam(v)}`).join("");
+      lines.push(fold(`${clean(p.name)}${ps}:${clean(p.value)}`));
     }
     for (const s of k.comps) walk(s);
-    lines.push(`END:${k.name}`);
+    lines.push(`END:${clean(k.name)}`);
   };
   walk(c);
   return lines.join("\r\n") + "\r\n";

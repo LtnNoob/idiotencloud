@@ -4,7 +4,11 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 /** nur Adressen dieser Herkunft (Pfad beginnt mit genau einem "/") */
-const safeUrl = (u) => (typeof u === "string" && /^\/(?!\/)/.test(u) ? u : "/sitzungen");
+const safeUrl = (u) => {
+  if (typeof u !== "string" || !/^\/(?![/\\])/.test(u)) return "/sitzungen";
+  // "/\host" löst der Browser als fremde Adresse auf: Herkunft nach dem Auflösen vergleichen
+  try { return new URL(u, self.location.origin).origin === self.location.origin ? u : "/sitzungen"; } catch { return "/sitzungen"; }
+};
 
 self.addEventListener("push", (e) => {
   let d = {};

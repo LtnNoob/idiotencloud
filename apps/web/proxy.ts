@@ -1,5 +1,6 @@
 // Next.js-Proxy (früher middleware): strenge CSP mit Nonce je Anfrage, Anmeldepflicht für alle Seiten.
 import { NextResponse, type NextRequest } from "next/server";
+import { devAuth as devAuthOn, sessionCookie } from "@/lib/betrieb";
 
 const PUBLIC = ["/signed-out", "/api/auth/", "/favicon", "/manifest.webmanifest", "/icons/", "/icon.svg", "/_next/", "/sw.js"];
 
@@ -31,8 +32,14 @@ export function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const isApi = pathname.startsWith("/api/");
   const isPublic = PUBLIC.some((p) => pathname.startsWith(p));
-  const devAuth = process.env.AUTH_MODE === "dev";
-  if (!isApi && !isPublic && !devAuth && !req.cookies.get("ic_s.0")) {
+  const devAuth = devAuthOn();
+  // Anlegen per Adresse (?new=…) nur aus der Suite heraus: kommt die Seite von fremder Stelle, fällt der Parameter weg
+  if ((pathname === "/files" || pathname === "/notes") && req.nextUrl.searchParams.has("new") && ["cross-site", "same-site"].includes(req.headers.get("sec-fetch-site") ?? "")) {
+    const clean = new URL(req.url);
+    clean.searchParams.delete("new");
+    return NextResponse.redirect(clean);
+  }
+  if (!isApi && !isPublic && !devAuth && !req.cookies.get(`${sessionCookie()}.0`)) {
     const login = new URL("/api/auth/login", req.url);
     login.searchParams.set("returnTo", pathname + search);
     return NextResponse.redirect(login);

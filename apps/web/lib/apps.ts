@@ -2,7 +2,7 @@
 // Symbole sind die Pfade aus dem Workspace-Entwurf (24er-Raster, Strich).
 export type AppId =
   | "home" | "mail" | "calendar" | "chat" | "meet" | "files" | "sites" | "tasks" | "opencode" | "admin"
-  | "people" | "notes" | "search" | "settings" | "document" | "spreadsheet" | "presentation" | "sessions" | "cloudpc";
+  | "people" | "notes" | "search" | "settings" | "document" | "spreadsheet" | "presentation" | "sessions" | "cloudpc" | "approvals";
 
 export interface AppDef {
   id: AppId;
@@ -40,6 +40,8 @@ export const ICONS = {
   spreadsheet: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 9h18M3 15h18M9 3v18",
   presentation: "M2 4h20M4 4v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4M12 17v4M8 21h8",
   sessions: "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 21h8M12 17v4M7 8l3 2-3 2M12 12h4",
+  /** Freigaben: Schild mit Haken */
+  approvals: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4",
   cloudpc: "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 21h8M12 17v4M8 7h3v3H8zM13 7h3v3h-3zM8 12h3M13 12h3",
 } as const;
 
@@ -73,6 +75,8 @@ export const APPS: AppDef[] = [
   /** Cloud-PC: Kasm (Windows-PC Zielrechner und Linux-Desktops), Anmeldung per SSO; was jemand sieht, regeln die Kasm-Gruppen */
   /** Seit dem Tunnel (apps/tunnel) eine eigene Seite: für freigeschaltete Personen der Tunnel aus dem Browser, sonst der Hinweis auf Kasm */
   { id: "cloudpc", href: "/cloudpc", icon: ICONS.cloudpc, tile: T.slate, launcher: true },
+  /** Freigaben: was angeschlossene MCP-Clients (Connector) im eigenen Namen senden wollen, bestätigt die Person hier */
+  { id: "approvals", href: "/freigaben", icon: ICONS.approvals, tile: T.slate, launcher: true },
   { id: "admin", href: "/admin", icon: ICONS.admin, tile: T.slate, launcher: true },
   { id: "people", href: "/people", icon: ICONS.people, tile: T.steel, launcher: true },
   { id: "notes", href: "/notes", icon: ICONS.notes, tile: T.purple, launcher: true },
@@ -83,7 +87,7 @@ export const APPS: AppDef[] = [
 /** Reihenfolge der App-Leiste wie im Entwurf */
 export const RAIL: AppId[] = ["home", "mail", "calendar", "chat", "files", "sites", "tasks", "opencode", "sessions", "admin"];
 /** Reihenfolge im App-Starter wie im Entwurf (+ Personen, Notizen) */
-export const LAUNCHER: AppId[] = ["mail", "calendar", "files", "document", "spreadsheet", "presentation", "chat", "meet", "tasks", "sites", "opencode", "sessions", "cloudpc", "admin", "people", "notes"];
+export const LAUNCHER: AppId[] = ["mail", "calendar", "files", "document", "spreadsheet", "presentation", "chat", "meet", "tasks", "sites", "opencode", "sessions", "cloudpc", "approvals", "admin", "people", "notes"];
 
 export const app = (id: AppId) => APPS.find((a) => a.id === id)!;
 

@@ -94,9 +94,12 @@ export function parseRRule(s: string): RRule {
   const freq = kv.FREQ as RRule["freq"];
   if (!["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(freq)) throw BadRequest("cal.rruleFreqUnsupported", { freq: kv.FREQ });
   const nums = (x?: string) => (x ? x.split(",").map(Number).filter((n) => !Number.isNaN(n)) : []);
+  // INTERVAL/COUNT nur als positive Ganzzahl: "INTERVAL=x" ergäbe NaN, und mit NaN endet die Auflösung nie von selbst.
+  // Regeln kommen auch aus fremden Einladungen – Unlesbares gilt wie nicht angegeben, statt die Ansicht zu sperren.
+  const posInt = (x?: string) => (x && /^\d{1,9}$/.test(x.trim()) && Number(x) >= 1 ? Number(x) : undefined);
   return {
     freq,
-    interval: kv.INTERVAL ? Math.max(1, Number(kv.INTERVAL)) : 1,
+    interval: posInt(kv.INTERVAL) ?? 1,
     byday: (kv.BYDAY ? kv.BYDAY.split(",") : []).map((d) => {
       const m = /^([+-]?\d+)?([A-Z]{2})$/.exec(d.trim().toUpperCase());
       if (!m || WD.indexOf(m[2]) < 0) throw BadRequest("cal.rruleBydayInvalid", { value: d });
@@ -105,7 +108,7 @@ export function parseRRule(s: string): RRule {
     bymonthday: nums(kv.BYMONTHDAY),
     bymonth: nums(kv.BYMONTH),
     bysetpos: nums(kv.BYSETPOS),
-    count: kv.COUNT ? Number(kv.COUNT) : undefined,
+    count: posInt(kv.COUNT),
     until: kv.UNTIL ? parseIcalTime(kv.UNTIL) : undefined,
     wkst: kv.WKST ? WD.indexOf(kv.WKST.toUpperCase()) : undefined,
   };
@@ -164,7 +167,15 @@ export function patternedToRRule(pr: PatternedInput, start: ITime): string {
     return WD[i];
   });
   const parts: string[] = [];
-  const interval = p.interval && p.interval > 1 ? p.interval : 1;
+  // Zahlen aus dem Anfragekörper landen in der RRULE: nur Ganzzahlen im sinnvollen Bereich
+  const int = (v: unknown, name: string, min: number, max: number): number | undefined => {
+    if (v === undefined || v === null || v === 0) return undefined;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw BadRequest("request.invalidValue", { name });
+    return v;
+  };
+  const interval = int(p.interval, "recurrence.pattern.interval", 1, 999) ?? 1;
+  const month = int(p.month, "recurrence.pattern.month", 1, 12);
+  const dayOfMonth = int(p.dayOfMonth, "recurrence.pattern.dayOfMonth", 1, 31);
   switch (p.type) {
     case "daily": parts.push("FREQ=DAILY"); break;
     case "weekly":
@@ -182,15 +193,15 @@ export function patternedToRRule(pr: PatternedInput, start: ITime): string {
     parts.push(`BYDAY=${days.join(",")}`);
     if (p.firstDayOfWeek) parts.push(`WKST=${WD[Math.max(0, GWD.indexOf(p.firstDayOfWeek))]}`);
   }
-  if (p.type === "absoluteYearly" || p.type === "relativeYearly") parts.push(`BYMONTH=${p.month || utcToWall(start.ms, start.tz).mo}`);
-  if (p.type === "absoluteMonthly" || p.type === "absoluteYearly") parts.push(`BYMONTHDAY=${p.dayOfMonth || utcToWall(start.ms, start.tz).d}`);
+  if (p.type === "absoluteYearly" || p.type === "relativeYearly") parts.push(`BYMONTH=${month || utcToWall(start.ms, start.tz).mo}`);
+  if (p.type === "absoluteMonthly" || p.type === "absoluteYearly") parts.push(`BYMONTHDAY=${dayOfMonth || utcToWall(start.ms, start.tz).d}`);
   if (p.type === "relativeMonthly" || p.type === "relativeYearly") {
     if (!days.length) throw BadRequest("cal.needsDaysOfWeek", { type: p.type });
     parts.push(`BYDAY=${days.join(",")}`, `BYSETPOS=${indexNum(p.index)}`);
   }
   if (rg.type === "numbered") {
     if (!rg.numberOfOccurrences) throw BadRequest("request.missing", { name: "numberOfOccurrences" });
-    parts.push(`COUNT=${rg.numberOfOccurrences}`);
+    parts.push(`COUNT=${int(rg.numberOfOccurrences, "numberOfOccurrences", 1, 999999)}`);
   } else if (rg.type === "endDate") {
     if (!rg.endDate) throw BadRequest("request.missing", { name: "range.endDate" });
     const e = parseWall(rg.endDate);
@@ -244,7 +255,18 @@ export function expand(rrule: string, start: ITime, dur: number, from: number, t
   const ex = new Set(exdates);
   const out: number[] = [];
   let count = 0;
-  for (let k = 0; k < 100000; k++) {
+  const span = Math.max(dur, 1);
+  // Ohne COUNT hängt kein Vorkommen von den früheren ab: rechnerisch bis kurz vor das Fenster vorspulen, statt eine
+  // alte Serie Tag für Tag abzulaufen. Periodenlänge nach oben geschätzt (31/366 Tage), zwei Tage Luft für Zeitzonen.
+  let k0 = 0;
+  if (!r.count) {
+    const gap = Math.floor((from - span) / DAY) - 2 - sDay;
+    const per = r.interval * (r.freq === "DAILY" ? 1 : r.freq === "WEEKLY" ? 7 : r.freq === "MONTHLY" ? 31 : 366);
+    if (gap > per) k0 = Math.floor(gap / per) - 1;
+  }
+  // Durchlaufgrenze bleibt (ab dem Fensteranfang): sie deckt Regeln ohne Treffer und Serien mit COUNT, die von vorn
+  // gezählt werden müssen – deren Vorkommen vor dem Fenster kosten aber keine Zeitzonen-Rechnung mehr (unten).
+  for (let k = k0; k < k0 + 100000; k++) {
     let days: number[];
     if (r.freq === "DAILY") {
       days = [sDay + k * r.interval];
@@ -265,16 +287,23 @@ export function expand(rrule: string, start: ITime, dur: number, from: number, t
     let pastEnd = false;
     for (const dn of days) {
       if (dn < sDay) continue;
+      count++;
+      if (r.count && count > r.count) { pastEnd = true; break; }
+      // Mehr als zwei Tage vor dem Fenster (Uhrzeit + Zeitzonen-Versatz bleiben darunter): zählt mit, liegt aber
+      // sicher nicht im Fenster – ohne Zeitzonen-Rechnung weiter.
+      if ((dn + 2) * DAY + span <= from) {
+        if (r.until && (dn - 2) * DAY > r.until.ms + DAY) { pastEnd = true; break; }
+        continue;
+      }
       const dt = new Date(dn * DAY);
       const w: Wall = { y: dt.getUTCFullYear(), mo: dt.getUTCMonth() + 1, d: dt.getUTCDate(), h: sw.h, mi: sw.mi, s: sw.s };
       const ms = wallToUtc(w, tz);
-      count++;
-      if ((r.count && count > r.count) || (r.until && ms > r.until.ms + (r.until.allDay ? DAY - 1 : 0)) || ms >= to) { pastEnd = true; break; }
-      if (ms + Math.max(dur, 1) > from && !ex.has(ms)) out.push(ms);
+      if ((r.until && ms > r.until.ms + (r.until.allDay ? DAY - 1 : 0)) || ms >= to) { pastEnd = true; break; }
+      if (ms + span > from && !ex.has(ms)) out.push(ms);
     }
     if (pastEnd) break;
     // Schutz gegen Endlosschleifen bei Regeln ohne Treffer
-    if (days.length === 0 && k > 5000) break;
+    if (days.length === 0 && k - k0 > 5000) break;
   }
   return out;
 }

@@ -16,10 +16,15 @@ export const MAX_UPLOAD = 150 * 1024 * 1024;
 /** Graph: jede PUT-Anfrage einer Anhang-Sitzung unter 4 MB */
 export const MAX_FRAGMENT = 4 * 1024 * 1024;
 export const SESSION_TTL_S = 24 * 3600;
+/** Höchstzahl gleichzeitig offener Upload-Sitzungen je Benutzer bzw. Anwendung */
+export const MAX_OPEN_SESSIONS = 10;
 const NS = "mailUpload";
 
 export interface MailUploadSession {
   caller: Omit<Caller, "token" | "claims">;
+  /** Anmeldung des Anlegers (sid, iat seines Tokens): endet sie, nimmt die Sitzung nichts mehr an (lib/sessions.ts) */
+  sid?: string;
+  iat?: number;
   mailbox?: string;
   owner: string;
   /** ID des weiteren E-Mail-Kontos (mail/external.ts), wenn der Entwurf dort liegt */
@@ -52,6 +57,10 @@ async function sweep() {
 }
 
 export async function createUploadSession(s: Omit<MailUploadSession, "offset" | "expires">): Promise<{ id: string; session: MailUploadSession }> {
+  // jede Sitzung darf bis zu 150 MB auf der Platte belegen: je Benutzer bzw. Anwendung nur wenige gleichzeitig
+  const now = Date.now();
+  const open = (await kv().list<MailUploadSession>(NS)).filter((e) => e.value.caller?.id === s.caller.id && e.value.expires > now).length;
+  if (open >= MAX_OPEN_SESSIONS) throw new GraphError(429, "TooManyRequests", "request.tooMany", { max: MAX_OPEN_SESSIONS, name: "upload sessions" });
   await mkdir(dir(), { recursive: true, mode: 0o700 });
   void sweep();
   const id = randomBytes(32).toString("base64url");

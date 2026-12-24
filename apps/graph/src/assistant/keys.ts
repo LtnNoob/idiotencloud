@@ -1,12 +1,15 @@
 // Anbieter-Schlüssel der Benutzer: nur verschlüsselt im Tresor (AES-256-GCM, Namensraum "assistent-schluessel",
 // ein Eintrag je Benutzer), nie im Log, nie in Antworten – nach dem Speichern nur maskiert (…abcd).
-// Eigene Endpunkte (OpenAI-kompatibel) werden gegen Zugriffe ins eigene Netz geprüft: Loopback, Link-Local und
-// Metadaten-Adressen sind immer gesperrt, private Netze nur für ausdrücklich erlaubte Hosts (ASSISTANT_ALLOWED_HOSTS).
+// Eigene Endpunkte (OpenAI-kompatibel) werden gegen Zugriffe ins eigene Netz geprüft: alle aufgelösten Adressen müssen
+// öffentlich sein (Sperrliste aus mail/netguard.ts isPublicIp, IPv4-in-IPv6 wird vorher entpackt); nicht öffentliche
+// Adressen nur für ausdrücklich erlaubte Hosts (ASSISTANT_ALLOWED_HOSTS). Geprüft wird beim Speichern – opencode löst
+// den Namen später selbst neu auf (DNS-Rebinding): dagegen hilft nur eine Netzregel für den Container.
 // Greppbar: "anbieter-schlüssel gespeichert|gelöscht|abgelehnt".
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { BadRequest, GraphError } from "../errors.js";
 import { kv } from "../lib/store.js";
+import { isPublicIp } from "../mail/netguard.js";
 import { Vault } from "../lib/vault.js";
 import { CATALOG, providerDef, type ProviderDef } from "./catalog.js";
 
@@ -69,20 +72,20 @@ export interface KeyStoreOptions {
   resolve?: (host: string) => Promise<string[]>;
 }
 
-const PRIVATE4 = [/^10\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./];
-const ALWAYS4 = [/^127\./, /^0\./, /^169\.254\./, /^22[4-9]\.|^23\d\.|^24\d\.|^25[0-5]\./];
-function classify(ip: string): "public" | "private" | "blocked" {
-  const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
-  if (isIP(v4) === 4) {
-    if (ALWAYS4.some((r) => r.test(v4))) return "blocked";
-    if (PRIVATE4.some((r) => r.test(v4))) return "private";
-    return "public";
-  }
-  const l = ip.toLowerCase();
-  if (l === "::1" || l === "::" || l.startsWith("fe8") || l.startsWith("fe9") || l.startsWith("fea") || l.startsWith("feb") || l.startsWith("ff")) return "blocked";
-  if (l.startsWith("fc") || l.startsWith("fd")) return "private";
-  return "public";
+/**
+ * IPv4 in IPv6 (::ffff:a.b.c.d und die Schreibweise ::ffff:hhhh:hhhh, zu der URL sie normalisiert) auf die IPv4-Adresse
+ * zurückführen – sonst gälte http://[::ffff:127.0.0.1]:8080 als öffentliche IPv6-Adresse.
+ */
+export function unmapIp(ip: string): string {
+  const m = /^::ffff:(?:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/i.exec(ip);
+  if (!m) return ip;
+  if (m[1]) return m[1];
+  const hi = parseInt(m[2], 16);
+  const lo = parseInt(m[3], 16);
+  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 }
+/** Öffentliche Adresse? Sperrliste wie bei den weiteren Mailkonten und Webhooks (mail/netguard.ts). */
+export const endpointIpPublic = (ip: string) => isPublicIp(unmapIp(ip.replace(/^\[|\]$/g, "")));
 
 export class AssistantKeys {
   private readonly vault: Vault;
@@ -138,29 +141,34 @@ export class AssistantKeys {
       if (host === "localhost" || host.endsWith(".localhost")) throw BadRequest("copilot.endpointPrivate", { host });
       let ips: string[];
       try { ips = isIP(host) ? [host] : await this.resolve(host); } catch { throw BadRequest("copilot.endpointUnresolvable", { host }); }
-      if (!ips.length || ips.some((ip) => classify(ip) !== "public")) throw BadRequest("copilot.endpointPrivate", { host });
+      // ALLE aufgelösten Adressen müssen öffentlich sein (gemischte Antwort = gesperrt)
+      if (!ips.length || ips.some((ip) => !endpointIpPublic(ip))) throw BadRequest("copilot.endpointPrivate", { host });
     }
     return u.toString().replace(/\/+$/, "");
   }
 
-  /** Schlüssel prüfen (ein Lese-Aufruf beim Anbieter); 400 bei Ablehnung. Der Schlüssel erscheint nie in Meldungen. */
-  private async probe(userId: string, d: ProviderDef, t: { url: string; headers: Record<string, string> }) {
+  /**
+   * Schlüssel prüfen (ein Lese-Aufruf beim Anbieter); 400 bei Ablehnung. Der Schlüssel erscheint nie in Meldungen.
+   * eigenerEndpunkt: die Adresse hat der Benutzer gewählt – dann gibt es nach außen genau EINE Meldung für "nicht
+   * erreichbar", "abgelehnt" und jeden anderen Status (sonst wäre die Probe ein Port-Scanner: geschlossen/offen/HTTP-
+   * Status liessen sich unterscheiden). Der Grund steht nur im Log.
+   */
+  private async probe(userId: string, d: ProviderDef, t: { url: string; headers: Record<string, string> }, eigenerEndpunkt = false) {
+    const einheitlich = () => BadRequest("copilot.endpointCheckFailed");
     let r: Response;
     try {
       r = await this.fetchFn(t.url, { headers: { accept: "application/json", ...t.headers }, signal: AbortSignal.timeout(10_000), redirect: "manual" });
       await r.body?.cancel().catch(() => undefined);
     } catch (e) {
       this.log("anbieter-schlüssel abgelehnt", { benutzer: userId, anbieter: d.id, grund: `nicht erreichbar: ${(e as Error).name}` });
+      if (eigenerEndpunkt) throw einheitlich();
       throw new GraphError(502, "serviceNotAvailable", "copilot.keyTestUnreachable", { provider: d.name });
     }
-    if (r.status === 401 || r.status === 403) {
-      this.log("anbieter-schlüssel abgelehnt", { benutzer: userId, anbieter: d.id, grund: `HTTP ${r.status}` });
-      throw BadRequest("copilot.keyRejected", { provider: d.name });
-    }
-    if (!r.ok) {
-      this.log("anbieter-schlüssel abgelehnt", { benutzer: userId, anbieter: d.id, grund: `HTTP ${r.status}` });
-      throw new GraphError(502, "serviceNotAvailable", "copilot.keyTestFailed", { provider: d.name, status: r.status });
-    }
+    if (r.ok) return;
+    this.log("anbieter-schlüssel abgelehnt", { benutzer: userId, anbieter: d.id, grund: `HTTP ${r.status}` });
+    if (eigenerEndpunkt) throw einheitlich();
+    if (r.status === 401 || r.status === 403) throw BadRequest("copilot.keyRejected", { provider: d.name });
+    throw new GraphError(502, "serviceNotAvailable", "copilot.keyTestFailed", { provider: d.name, status: r.status });
   }
 
   /** Zugang speichern: Schlüssel bzw. Endpunkt prüfen, dann verschlüsselt ablegen. */
@@ -190,7 +198,7 @@ export class AssistantKeys {
         ? [...new Set(body.models.filter((m): m is string => typeof m === "string" && /^[\w.:/@+-]{1,200}$/.test(m.trim())).map((m) => m.trim()))].slice(0, 50)
         : old?.models ?? [];
       if (!models.length) throw BadRequest("copilot.endpointNoModels");
-      await this.probe(userId, d, { url: `${baseURL}/models`, headers: key ? { authorization: `Bearer ${key}` } : {} });
+      await this.probe(userId, d, { url: `${baseURL}/models`, headers: key ? { authorization: `Bearer ${key}` } : {} }, true);
       next = { apiKey: key, baseURL, models, label, savedAt: new Date().toISOString(), checked: "ok" };
     }
     all.providers[id] = next;

@@ -5,7 +5,7 @@ import { page, parseOData } from "../lib/odata.js";
 import { isTaskCollection, type DavCollection, type DavObject } from "../dav/backend.js";
 import { body, q, route, type DavCtx } from "../dav/context.js";
 import { finishCal, parseCal } from "../dav/event.js";
-import { collectionId, decodeToken, encodeToken, objectId, parseCollectionId, parseObjectId } from "../dav/ids.js";
+import { collectionId, decodeToken, DeltaTokenInvalid, encodeToken, objectId, parseCollectionId, parseObjectId } from "../dav/ids.js";
 import { applyQuery } from "../dav/query.js";
 import { applyTaskInput, graphTask, newTask, type GraphTask, type TaskInput } from "../dav/todo.js";
 
@@ -97,7 +97,10 @@ export async function todoRoutes(app: FastifyInstance) {
   route(app, "GET", "/todo/lists/:listId/tasks/delta", TAG, async (req, _r, ctx) => {
     const qs = q(req);
     const t = qs.$deltatoken ?? qs.$skiptoken;
-    const tok = t ? decodeToken<{ p: string; s: string }>(t) : { p: await listPath(req, ctx), s: "" };
+    // Die Liste aus dem Pfad wird immer geprüft; ein Token (signiert, dav/ids.ts) gilt nur für genau diese Liste
+    const lp = await listPath(req, ctx);
+    const tok = t ? decodeToken<{ p: string; s: string }>(t) : { p: lp, s: "" };
+    if (tok.p !== lp) throw DeltaTokenInvalid();
     const res = await ctx.backend.sync(tok.p, tok.s || undefined);
     const value: unknown[] = [...tasks(ctx, tok.p, res.changed)];
     for (const n of res.deleted) value.push({ "@odata.type": "#microsoft.graph.todoTask", id: objectId(tok.p, n), "@removed": { reason: "deleted" } });

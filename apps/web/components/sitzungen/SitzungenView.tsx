@@ -15,10 +15,12 @@ import { useFormatters } from "@/lib/format";
 import { graph, GraphError, revalidate, useGraph, type Page } from "@/lib/graph";
 import {
   applyRunEvent, companionPath, imageUrl, kTokens, prepareImage, runEvents, taskOutputPath,
-  type Attachment, type Background, type Decision, type Device, type History, type HistoryMessage, type Live, type LiveItem, type PairingCode, type Permission, type PermissionMode, type Projects, type RunInfo,
+  type Attachment, type Background, type Decision, type Device, type History, type HistoryMessage, type KeysInfo, type Live, type LiveItem, type PairingCode, type PendingKey, type Permission, type PermissionMode, type Projects, type RunInfo, type TrustedKey,
 } from "./api";
 import { CodeBlock } from "./code";
 import { closeNotifications, usePush } from "./push";
+import { browserName, fingerprintOf, fingerprintOfKid, useBrowserKey, type BrowserKey } from "./sign";
+import { frageHash, type Signatur } from "./signatur.mjs";
 import { bgState, ImageStrip, TaskLine, TaskOutput, ToolStep } from "./tools";
 import s from "./Sitzungen.module.css";
 
@@ -36,14 +38,25 @@ const EFFORT_KEY = "ic.sitzungen.tiefe";
 const load = (k: string, allowed: readonly string[]) => { try { const v = window.localStorage.getItem(k) ?? ""; return allowed.includes(v) ? v : ""; } catch { return ""; } };
 const store = (k: string, v: string) => { try { window.localStorage.setItem(k, v); } catch { /* ohne Speicher */ } };
 const MAX_ATTACH = 4;
+/** Kennung aus der Adresse (?s=…): nur Zeichen, die keinen Pfad bilden können */
+const ID_OK = /^[A-Za-z0-9._~-]{1,128}$/;
 /** Verlauf: so viele neueste Nachrichten (ohne Angabe die Voreinstellung des Begleiters, 400) */
 const historyPath = (devId: string, projectId: string, sessionId: string, top?: number) =>
-  `${companionPath(devId)}/projects/${encodeURIComponent(projectId)}/sessions/${sessionId}/messages${top ? `?top=${top}` : ""}`;
+  `${companionPath(devId)}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/messages${top ? `?top=${top}` : ""}`;
 const PER_PROJECT = 8;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ended = (st?: string) => st === "done" || st === "error" || st === "cancelled";
 
 interface Selection { projectId: string; sessionId: string | null }
+
+/**
+ * Stand dieses Browsers auf dem gewählten Rechner (Ende-zu-Ende-Bestätigung): der Rechner führt nur aus, was ein dort
+ * bestätigter Browser unterschrieben hat. ok = bestätigt · pending = wartet auf Freigabe · unknown = unbekannt ·
+ * off = Pflicht am Rechner abgeschaltet · legacy = Begleiter vor 1.1 · unsupported = dieser Browser kann keinen Schlüssel halten
+ */
+type Trust = "loading" | "unsupported" | "legacy" | "off" | "ok" | "pending" | "unknown";
+/** Unterschrift für einen Befehl an den gewählten Rechner ({} ohne Schlüssel: der Rechner lehnt dann verständlich ab) */
+type Sign = (op: string, c: Record<string, unknown>, zusatz?: { frage?: string }) => Promise<{ sig?: Signatur }>;
 
 export function SitzungenView() {
   const t = useTranslations("sessions");
@@ -56,6 +69,19 @@ export function SitzungenView() {
   const base = device ? companionPath(device.id) : null;
   const projects = useGraph<Projects>(device?.online ? `${base}/projects` : null, { revalidateOnFocus: false });
   const runs = useGraph<Page<RunInfo>>(device?.online ? `${base}/runs` : null, { revalidateOnFocus: false });
+  // Schlüssel dieses Browsers und die auf dem Rechner bestätigten Browser (regelmässig: eine Freigabe soll von selbst ankommen)
+  const bk = useBrowserKey();
+  const keys = useGraph<KeysInfo>(device?.online ? `${base}/keys` : null, { refreshInterval: 15000 });
+  const trust: Trust = bk.unsupported ? "unsupported" : !bk.key || !keys.data ? "loading"
+    : !keys.data.supported ? "legacy"
+      : keys.data.value.some((k) => k.kid === bk.key!.kid) ? "ok"
+        : !keys.data.required ? "off"
+          : keys.data.pending.some((p) => p.kid === bk.key!.kid) ? "pending" : "unknown";
+  const deviceIdNow = device?.id;
+  const sign: Sign = useCallback(async (op, c, zusatz) => {
+    if (!deviceIdNow || !bk.key) return {};
+    return { sig: await bk.key.sign(deviceIdNow, op, c, zusatz) };
+  }, [deviceIdNow, bk.key]);
   const [sel, setSel] = useState<Selection | null>(null);
   const [top, setTop] = useState<number | undefined>(undefined);
   const topRef = useRef<number | undefined>(undefined);
@@ -106,7 +132,7 @@ export function SitzungenView() {
     const fromUrl = list.find((d) => d.id === q.get("d"));
     const pick = fromUrl ?? list.find((d) => d.online) ?? list[0];
     setDeviceId(pick?.id ?? null);
-    if (fromUrl && q.get("p")) setSel({ projectId: q.get("p")!, sessionId: q.get("s") || null });
+    if (fromUrl && q.get("p")) setSel({ projectId: q.get("p")!, sessionId: ID_OK.test(q.get("s") ?? "") ? q.get("s") : null });
   }, [devices.data, deviceId]);
   useEffect(() => {
     if (!devices.data) return;
@@ -191,19 +217,22 @@ export function SitzungenView() {
     if (!msg || !device || !sel) return false;
     setError(null);
     try {
+      const images = imgs.map((a) => ({ mediaType: a.mediaType, data: a.data }));
+      // unterschrieben wird genau das, was der Rechner ausführen soll: Projekt, Sitzung, Nachricht, Modus, Modell, Bilder
+      const sig = await sign("start", { projectId: sel.projectId, sessionId: sel.sessionId ?? undefined, text: msg, permissionMode: mode, model, effort, images });
       const run = await graph<RunInfo>(`${companionPath(device.id)}/runs`, {
         method: "POST",
         body: {
           projectId: sel.projectId, sessionId: sel.sessionId ?? undefined, permissionMode: mode,
-          message: { text: msg, ...(imgs.length ? { images: imgs.map((a) => ({ mediaType: a.mediaType, data: a.data })) } : {}) },
-          ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+          message: { text: msg, ...(images.length ? { images } : {}) },
+          ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...sig,
         },
       });
       if (historyKey) void revalidate(historyKey);
       void follow(device.id, run, msg, imgs.map((a) => a.preview));
       return true;
     } catch (e) { setError(e); return false; }
-  }, [device, sel, mode, model, effort, historyKey, follow]);
+  }, [device, sel, mode, model, effort, historyKey, follow, sign]);
 
   /** Senden; arbeitet Claude Code gerade, wird die Nachricht nachgeschoben (Warteschlange, ohne Bilder). */
   const send = useCallback(async () => {
@@ -234,10 +263,11 @@ export function SitzungenView() {
     setRenaming(null);
     if (!v || !device || !sel?.sessionId) return;
     try {
-      await graph(`${companionPath(device.id)}/projects/${encodeURIComponent(sel.projectId)}/sessions/${sel.sessionId}`, { method: "PATCH", body: { title: v } });
+      const sig = await sign("rename", { projectId: sel.projectId, sessionId: sel.sessionId, title: v });
+      await graph(`${companionPath(device.id)}/projects/${encodeURIComponent(sel.projectId)}/sessions/${encodeURIComponent(sel.sessionId)}`, { method: "PATCH", body: { title: v, ...sig } });
       void revalidate(`${companionPath(device.id)}/projects`);
     } catch (e) { setError(e); }
-  }, [renaming, device, sel]);
+  }, [renaming, device, sel, sign]);
 
   /** Warteschlange als eine Nachricht schicken (automatisch nach sauberem Ende oder per Knopf) */
   const sendQueue = useCallback(async () => {
@@ -254,14 +284,25 @@ export function SitzungenView() {
 
   const stop = useCallback(async () => {
     if (!device || !live) return;
-    try { await graph(`${companionPath(device.id)}/runs/${live.runId}/cancel`, { method: "POST" }); } catch (e) { setError(e); }
-  }, [device, live]);
+    try { await graph(`${companionPath(device.id)}/runs/${live.runId}/cancel`, { method: "POST", body: await sign("cancel", { runId: live.runId }) }); } catch (e) { setError(e); }
+  }, [device, live, sign]);
 
   const answer = useCallback(async (pid: string, decision: Decision, extra?: { answers?: Record<string, string>; message?: string }) => {
     if (!device || !live) return;
+    const perm = live.permissions.find((p) => p.id === pid);
+    if (!perm) return;
+    const runId = live.runId;
     setLive((l) => (l ? { ...l, permissions: l.permissions.filter((p) => p.id !== pid) } : l));
-    try { await graph(`${companionPath(device.id)}/runs/${live.runId}/permissions/${pid}`, { method: "POST", body: { decision, ...extra } }); } catch (e) { setError(e); }
-  }, [device, live]);
+    try {
+      // die Unterschrift bindet die Antwort an genau diese Frage: ihre ID und den Hash dessen, was hier angezeigt wurde
+      const sig = await sign("permission", { runId, permissionId: pid, decision, answers: extra?.answers, message: extra?.message }, { frage: await frageHash(perm.raw) });
+      await graph(`${companionPath(device.id)}/runs/${runId}/permissions/${pid}`, { method: "POST", body: { decision, ...extra, ...sig } });
+    } catch (e) {
+      setError(e);
+      // vom Rechner abgelehnt (z. B. Browser nicht bestätigt): die Frage ist dort noch offen, also wieder zeigen
+      if (!(e instanceof GraphError && e.status === 404)) setLive((l) => (l && l.runId === runId && !ended(l.state) && !l.permissions.some((p) => p.id === pid) ? { ...l, permissions: [...l.permissions, perm] } : l));
+    }
+  }, [device, live, sign]);
 
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -393,6 +434,8 @@ export function SitzungenView() {
 
         <div className={s.thread} aria-live="polite">
           {error ? <ErrorBox error={error} /> : null}
+          {device?.online && <TrustNotice trust={trust} device={device} bk={bk.key} hasTrusted={(keys.data?.value.length ?? 0) > 0} onChanged={() => void keys.mutate()} />}
+          {device?.online && trust === "ok" && keys.data && keys.data.pending.length > 0 && <PendingApprovals device={device} pending={keys.data.pending} sign={sign} onChanged={() => void keys.mutate()} />}
           {noDevices ? (
             <EmptyState icon={<PathIcon d={ICONS.sessions} size={22} />} title={t("noDevices.title")} text={t("noDevices.text")}>
               <button type="button" className="ic-btn ic-btn-primary" onClick={() => setPairOpen(true)}><Plus />{t("pair")}</button>
@@ -514,13 +557,14 @@ export function SitzungenView() {
           ))}
           <button type="button" className="ic-btn ic-btn-secondary ic-btn-sm" onClick={() => setPairOpen(true)}><Plus />{t("pair")}</button>
         </section>
+        {device?.online && keys.data?.supported && <TrustedBrowsers device={device} keys={keys.data} bk={bk.key} trust={trust} sign={sign} onChanged={() => void keys.mutate()} />}
         <section className={s.footnote}>
           <span>{t("footnote")}</span>
           <span>{t("modeNote")}</span>
         </section>
       </aside>
 
-      {pairOpen && <PairDialog onClose={() => { setPairOpen(false); void devices.mutate(); }} devices={devices.data?.value ?? []} />}
+      {pairOpen && <PairDialog onClose={() => { setPairOpen(false); void devices.mutate(); }} devices={devices.data?.value ?? []} bk={bk.key} />}
       {removing && (
         <ConfirmDialog
           title={t("removeTitle")} text={t("removeText", { name: removing.displayName })} confirmLabel={t("remove")} danger
@@ -581,7 +625,7 @@ function PushToggle() {
 
 type OnAnswer = (pid: string, decision: Decision, extra?: { answers?: Record<string, string>; message?: string }) => void;
 
-/** "Bash:git" -> "git" (Anzeige der Regel für "immer erlauben") */
+/** "Bash:git status" -> "git status" (Anzeige der Regel für "immer erlauben": bei Befehlen der genaue Befehl) */
 const ruleLabel = (r: string) => (r.includes(":") ? r.slice(r.indexOf(":") + 1) : r);
 
 function PermissionCard({ p, deviceName, onAnswer }: { p: Permission; deviceName: string; onAnswer: OnAnswer }) {
@@ -726,7 +770,153 @@ function LiveView({ live, outPath }: { live: Live; outPath?: (taskId: string) =>
   );
 }
 
-function PairDialog({ onClose, devices }: { onClose: () => void; devices: Device[] }) {
+/**
+ * Hinweis, solange dieser Browser auf dem Rechner nicht bestätigt ist: Fingerabdruck, fertiger Befehl für den Rechner
+ * (der öffentliche Schlüssel geht über die Zwischenablage des Menschen dorthin, nicht über die Graph) oder Anfrage an
+ * einen schon bestätigten Browser.
+ */
+function TrustNotice({ trust, device, bk, hasTrusted, onChanged }: { trust: Trust; device: Device; bk: BrowserKey | undefined; hasTrusted: boolean; onChanged: () => void }) {
+  const t = useTranslations("sessions");
+  const tc = useTranslations("common");
+  const [copied, setCopied] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  if (trust === "ok" || trust === "loading") return null;
+  if (trust === "unsupported" || trust === "legacy" || trust === "off") {
+    return <div className={s.warnBox} role="note"><AlertTriangle aria-hidden="true" /><span>{t(`trust.${trust}`, { name: device.displayName })}</span></div>;
+  }
+  if (!bk) return null;
+  const name = browserName();
+  const cmd = `node begleiter.mjs schluessel hinzufuegen ${bk.publicKey} --name ${name}`;
+  const run = async (f: () => Promise<unknown>) => {
+    setWorking(true);
+    setError(null);
+    try { await f(); onChanged(); } catch (e) { setError(e); } finally { setWorking(false); }
+  };
+  const ask = () => run(() => graph(`${companionPath(device.id)}/keys/pending`, { method: "POST", body: { key: bk.publicKey, name } }));
+  const withdraw = () => run(() => graph(`${companionPath(device.id)}/keys/pending/${encodeURIComponent(bk.kid)}`, { method: "DELETE" }));
+  const copy = async () => { try { await navigator.clipboard.writeText(cmd); setCopied(true); } catch { /* ohne Zwischenablage */ } };
+  return (
+    <div className={s.permission} role="note">
+      <div className={s.permTitle}><AlertTriangle aria-hidden="true" />{t(trust === "pending" ? "trust.pendingTitle" : "trust.unknownTitle", { name: device.displayName })}</div>
+      <span>{t(trust === "pending" ? "trust.pendingText" : "trust.unknownText", { name: device.displayName })}</span>
+      <div className={s.fingerprintRow}>
+        <span className="ic-label">{t("trust.fingerprint")}</span>
+        <span className={s.fingerprint} dir="ltr">{bk.fingerprint}</span>
+      </div>
+      <span className="ic-muted">{t("trust.atComputer")}</span>
+      <div className={s.pairCmd}>
+        <pre className={s.code} dir="ltr">{cmd}</pre>
+        <button type="button" className="ic-iconbtn ic-iconbtn-sm" aria-label={tc("copy")} onClick={copy}>{copied ? <Check /> : <Copy />}</button>
+      </div>
+      <div className={s.permActions}>
+        {trust === "unknown" && hasTrusted && <button type="button" className="ic-btn ic-btn-secondary" disabled={working} onClick={ask}>{t("trust.ask")}</button>}
+        {trust === "pending" && <button type="button" className="ic-btn ic-btn-secondary" disabled={working} onClick={withdraw}>{t("trust.withdraw")}</button>}
+      </div>
+      <span className="ic-muted">{t("trust.privateNote")}</span>
+      {error ? <ErrorBox error={error} /> : null}
+    </div>
+  );
+}
+
+/** In einem bestätigten Browser: andere Browser warten auf Freigabe für diesen Rechner. */
+function PendingApprovals({ device, pending, sign, onChanged }: { device: Device; pending: PendingKey[]; sign: Sign; onChanged: () => void }) {
+  const t = useTranslations("sessions");
+  const [open, setOpen] = useState<PendingKey | null>(null);
+  return (
+    <div className={s.permission} role="note">
+      <div className={s.permTitle}><AlertTriangle aria-hidden="true" />{t("trust.pendingNotice", { count: pending.length, name: device.displayName })}</div>
+      {pending.map((p) => (
+        <div key={p.kid} className={s.deviceRow}>
+          <span className={`ic-ellipsis ${s.deviceInfo}`}>{p.name}</span>
+          <button type="button" className="ic-btn ic-btn-secondary ic-btn-sm" onClick={() => setOpen(p)}>{t("trust.review")}</button>
+        </div>
+      ))}
+      {open && <ApproveDialog device={device} p={open} sign={sign} onClose={() => setOpen(null)} onDone={() => { setOpen(null); onChanged(); }} />}
+    </div>
+  );
+}
+
+/**
+ * Browser freigeben: der Fingerabdruck wird hier aus dem gemeldeten Schlüssel selbst gerechnet und muss mit der Anzeige
+ * im neuen Browser übereinstimmen. Erst die Unterschrift dieses (bestätigten) Browsers trägt den Schlüssel am Rechner
+ * ein – die Graph hat ihn nur zwischengelagert und kann keinen eigenen unterschieben, ohne dass der Vergleich auffällt.
+ */
+function ApproveDialog({ device, p, sign, onClose, onDone }: { device: Device; p: PendingKey; sign: Sign; onClose: () => void; onDone: () => void }) {
+  const t = useTranslations("sessions");
+  const [fp, setFp] = useState<string | null | false>(null);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => { fingerprintOf(p.key).then((x) => setFp(x.fingerprint), () => setFp(false)); }, [p.key]);
+  const run = async (f: () => Promise<unknown>) => {
+    setWorking(true);
+    setError(null);
+    try { await f(); onDone(); } catch (e) { setError(e); setWorking(false); }
+  };
+  const approve = () => run(async () => graph(`${companionPath(device.id)}/keys`, { method: "POST", body: { key: p.key, name: p.name, ...(await sign("keyAdd", { key: p.key, name: p.name })) } }));
+  const reject = () => run(() => graph(`${companionPath(device.id)}/keys/pending/${encodeURIComponent(p.kid)}`, { method: "DELETE" }));
+  return (
+    <Dialog
+      title={t("trust.approveTitle")} onClose={onClose} width={520}
+      footer={(
+        <>
+          <button type="button" className="ic-btn ic-btn-secondary" disabled={working} onClick={reject}>{t("trust.reject")}</button>
+          <button type="button" className="ic-btn ic-btn-primary" disabled={working || !fp} onClick={approve}>{t("trust.approve")}</button>
+        </>
+      )}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <span>{t("trust.approveText", { name: device.displayName, browser: p.name })}</span>
+        <div className={s.pairCode} dir="ltr">{fp || "…"}</div>
+        <span className="ic-muted">{fp === false ? t("trust.invalidKey") : t("trust.approveCompare")}</span>
+        {error ? <ErrorBox error={error} /> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+/** Seitenleiste: die auf dem Rechner bestätigten Browser, mit Entfernen (unterschrieben). */
+function TrustedBrowsers({ device, keys, bk, trust, sign, onChanged }: { device: Device; keys: KeysInfo; bk: BrowserKey | undefined; trust: Trust; sign: Sign; onChanged: () => void }) {
+  const t = useTranslations("sessions");
+  const [removing, setRemoving] = useState<TrustedKey | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  return (
+    <section className={`ic-card ${s.box}`}>
+      <h2 className={s.boxTitle}>{t("trust.title")}</h2>
+      <span className="ic-muted">{t(keys.required ? "trust.intro" : "trust.off", { name: device.displayName })}</span>
+      {keys.value.length === 0 && <span className="ic-muted">{t("trust.none")}</span>}
+      {keys.value.map((k) => (
+        <div key={k.kid} className={s.deviceRow}>
+          <span className={s.deviceInfo}>
+            <span className="ic-ellipsis">{k.name || t("trust.unnamed")}</span>
+            <span className={`ic-label ${s.fingerprintSmall}`} dir="ltr">{fingerprintOfKid(k.kid)}</span>
+            {bk?.kid === k.kid && <span className={s.badge}>{t("trust.thisBrowser")}</span>}
+          </span>
+          {trust === "ok" && <button type="button" className="ic-iconbtn ic-iconbtn-sm" aria-label={t("trust.remove", { name: k.name || t("trust.unnamed") })} onClick={() => setRemoving(k)}><Trash2 /></button>}
+        </div>
+      ))}
+      {bk && trust !== "ok" && (
+        <span className="ic-label">{t(trust === "pending" ? "trust.selfPending" : "trust.selfUnknown", { fingerprint: bk.fingerprint })}</span>
+      )}
+      {error ? <ErrorBox error={error} /> : null}
+      {removing && (
+        <ConfirmDialog
+          title={t("trust.removeTitle")} text={t(removing.kid === bk?.kid ? "trust.removeSelfText" : "trust.removeText", { name: removing.name || t("trust.unnamed") })} confirmLabel={t("remove")} danger
+          onClose={() => setRemoving(null)}
+          onConfirm={async () => {
+            setError(null);
+            try {
+              await graph(`${companionPath(device.id)}/keys/${encodeURIComponent(removing.kid)}/remove`, { method: "POST", body: await sign("keyRemove", { kid: removing.kid }) });
+              onChanged();
+            } catch (e) { setError(e); }
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function PairDialog({ onClose, devices, bk }: { onClose: () => void; devices: Device[]; bk: BrowserKey | undefined }) {
   const t = useTranslations("sessions");
   const tc = useTranslations("common");
   const f = useFormatters();
@@ -740,7 +930,9 @@ function PairDialog({ onClose, devices }: { onClose: () => void; devices: Device
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const added = before.current ? devices.find((d) => !before.current!.has(d.id)) : undefined;
-  const pairCmd = code ? `node begleiter.mjs koppeln --server ${code.serverUrl} --code ${code.code}` : "";
+  // der Befehl trägt den öffentlichen Schlüssel dieses Browsers gleich mit: er geht über die Zwischenablage des Menschen
+  // zum Rechner, nicht über die Graph – damit ist dieser Browser dort von Anfang an bestätigt
+  const pairCmd = code ? `node begleiter.mjs koppeln --server ${code.serverUrl} --code ${code.code}${bk ? ` --schluessel ${bk.publicKey} --schluessel-name ${browserName()}` : ""}` : "";
   const runCmd = "node begleiter.mjs lauf";
   const copy = async (v: string) => { try { await navigator.clipboard.writeText(v); setCopied(v); } catch { /* ohne Zwischenablage */ } };
   return (
@@ -759,6 +951,7 @@ function PairDialog({ onClose, devices }: { onClose: () => void; devices: Device
                 <pre className={s.code} dir="ltr">{pairCmd}</pre>
                 <button type="button" className="ic-iconbtn ic-iconbtn-sm" aria-label={tc("copy")} onClick={() => copy(pairCmd)}>{copied === pairCmd ? <Check /> : <Copy />}</button>
               </div>
+              {bk && <span className="ic-muted">{t("trust.pairNote", { fingerprint: bk.fingerprint })}</span>}
             </li>
             <li>
               {t("pairStep3")}

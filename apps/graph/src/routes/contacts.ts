@@ -7,7 +7,7 @@ import { body, q, route, type DavCtx } from "../dav/context.js";
 import {
   applyContactInput, graphContact, imageSize, newContact, parseCard, photoOf, serializeCard, setPhoto, type ContactInput, type GraphContact,
 } from "../dav/contact.js";
-import { collectionId, decodeToken, encodeToken, objectId, parseCollectionId, parseObjectId } from "../dav/ids.js";
+import { collectionId, decodeToken, DeltaTokenInvalid, encodeToken, objectId, parseCollectionId, parseObjectId } from "../dav/ids.js";
 import { applyQuery } from "../dav/query.js";
 import { personSearch } from "../dav/search.js";
 import { registerSearchProvider } from "../lib/search.js";
@@ -43,7 +43,8 @@ function contacts(path: string, objs: DavObject[]): GraphContact[] {
 
 async function load(ctx: DavCtx, id: string) {
   const ref = parseObjectId(id);
-  if (!ref.path.startsWith("Contacts/") && !(await ctx.backend.listCollections("addressbook")).some((b) => b.path === ref.path)) throw NotFound("contacts.notFound");
+  // Der Pfad in der ID kommt vom Aufrufer: nur Adressbücher dieses Postfachs ("Contacts/../…" verließe es sonst)
+  if (!(await ctx.backend.listCollections("addressbook")).some((b) => b.path === ref.path)) throw NotFound("contacts.notFound");
   const obj = await ctx.backend.getObject(ref.path, ref.name);
   if (!obj) throw NotFound("contacts.notFound");
   return { ref, obj, card: parseCard(obj.data) };
@@ -99,6 +100,8 @@ export async function contactRoutes(app: FastifyInstance) {
       const qs = q(req);
       const t = qs.$deltatoken ?? qs.$skiptoken;
       const tok = t ? decodeToken<{ p: string; s: string }>(t) : { p: await bookPath(req, ctx), s: "" };
+      // signiert (dav/ids.ts) und trotzdem geprüft: nur Adressbücher dieses Postfachs
+      if (t && !(await ctx.backend.listCollections("addressbook")).some((b) => b.path === tok.p)) throw DeltaTokenInvalid();
       const res = await ctx.backend.sync(tok.p, tok.s || undefined);
       const value: unknown[] = [...contacts(tok.p, res.changed)];
       for (const n of res.deleted) value.push({ "@odata.type": "#microsoft.graph.contact", id: objectId(tok.p, n), "@removed": { reason: "deleted" } });
@@ -146,7 +149,9 @@ export async function contactRoutes(app: FastifyInstance) {
       const { card } = await load(ctx, (req.params as { id: string }).id);
       const ph = photoOf(card);
       if (!ph) throw NoPhoto();
-      return reply.type(ph.type).send(ph.data);
+      // Der Typ steht in der vCard (auch aus fremden Quellen): nur Bildtypen ausliefern, und der Browser rät nicht selbst
+      const type = /^image\/(jpeg|png|gif|bmp|webp)$/i.test(ph.type.trim()) ? ph.type.trim().toLowerCase() : "application/octet-stream";
+      return reply.header("X-Content-Type-Options", "nosniff").type(type).send(ph.data);
     });
     route(app, "PUT", `${scope}/contacts/:id/photo/$value`, TAG, async (req, reply, ctx) => {
       const { ref, obj, card } = await load(ctx, (req.params as { id: string }).id);

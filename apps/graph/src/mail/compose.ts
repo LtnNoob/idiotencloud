@@ -3,6 +3,7 @@ import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { BadRequest } from "../errors.js";
 import { alleTexte, text } from "../i18n/index.js";
 import { type GraphRecipient, type Parsed, importanceOf, recipients, referencesOf } from "./convert.js";
+import { looksLikeHtml } from "./html.js";
 
 export interface GraphAttachmentInput {
   "@odata.type"?: string;
@@ -214,7 +215,7 @@ export function buildReply(orig: Parsed, kind: ReplyKind, self: string, comment 
     ...(origCc.length ? [`<b>${esc(text(locale, "quote.cc"))}</b> ${esc(fmtList(origCc))}`] : []),
     `<b>${esc(text(locale, "quote.subject"))}</b> ${esc(orig.subject ?? "")}`,
   ].join("<br>\r\n");
-  const commentHtml = /<[a-z][\s\S]*>/i.test(comment) ? comment : esc(comment).replace(/\r?\n/g, "<br>\r\n");
+  const commentHtml = looksLikeHtml(comment) ? comment : esc(comment).replace(/\r?\n/g, "<br>\r\n");
   const ownBody = message.body?.content
     ? (message.body.contentType ?? "text").toLowerCase() === "html" ? message.body.content : esc(message.body.content).replace(/\r?\n/g, "<br>\r\n")
     : commentHtml;

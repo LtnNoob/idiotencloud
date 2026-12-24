@@ -11,6 +11,7 @@ import { directoryRoutes } from "./directory.js";
 import { reportRoutes } from "./reports.js";
 import { adminRoutes } from "./admin.js";
 import { peopleRoutes } from "./people.js";
+import { approvalRoutes } from "./approvals.js";
 
 export const routeModules: ((app: FastifyInstance) => Promise<void>)[] = [
   reportRoutes,
@@ -24,4 +25,5 @@ export const routeModules: ((app: FastifyInstance) => Promise<void>)[] = [
   todoRoutes,
   filesRoutes,
   directoryRoutes,
+  approvalRoutes,
 ];

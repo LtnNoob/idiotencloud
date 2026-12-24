@@ -29,6 +29,11 @@ RUN echo "Werkzeuge: $WERKZEUG_STAND" && npm install -g --no-audit --no-fund ope
 ENV ASSISTANT_OPENCODE_BIN=/usr/local/bin/opencode ASSISTANT_DATA_DIR=/var/lib/igraph/assistant
 COPY --from=build /app/dist ./dist
 RUN mkdir -p /var/lib/igraph/assistant /var/lib/igraph/mail-upload && chown -R node:node /var/lib/igraph
+# Läufer (assistant/laeufer.ts, docs/ASSISTENT.md): dasselbe Image mit anderem Startbefehl in einem eigenen Container
+# (deploy/rz/docker-compose.yml, Dienst laeufer) – dort, nicht im Container der Graph, laufen opencode und Claude Code im
+# Betrieb, je Person unter eigener uid. Sein Datenverzeichnis gehört root (0711): Personen kommen hindurch, sehen aber die
+# Liste nicht. `env -C` und `prlimit` braucht er für den Start unter fremder uid – fehlen sie, bricht der Bau hier ab.
+RUN mkdir -p /var/lib/laeufer && chmod 0711 /var/lib/laeufer && /usr/bin/env -C / /usr/bin/prlimit --nproc=512:512 -- /bin/true
 USER node
 EXPOSE 8080
 # /healthz: lebt; Bereitschaft (SQL Server, JWKS) prüft der Orchestrator über /readyz

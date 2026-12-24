@@ -6,10 +6,27 @@ const checks = new Map<string, ReadinessCheck>();
 
 export function addReadinessCheck(name: string, f: ReadinessCheck) {
   checks.set(name, f);
+  ready = undefined;
 }
 export function clearReadinessChecks() {
   checks.clear();
+  ready = undefined;
 }
+
+export interface Readiness {
+  ok: boolean;
+  /** je Prüfung nur "ok" oder "nicht bereit" – das darf nach aussen (/readyz ist öffentlich) */
+  checks: Record<string, "ok" | "nicht bereit">;
+  /** Fehlertexte der fehlgeschlagenen Prüfungen: nur fürs Log (interne Hostnamen, Treibermeldungen) */
+  details: Record<string, string>;
+  /** eben geprüft (nicht aus dem Zwischenspeicher) */
+  fresh: boolean;
+}
+
+/** So lange gilt ein Ergebnis, bevor erneut geprüft wird (jede Prüfung kostet z. B. ein SELECT 1). */
+export const READY_CACHE_MS = 3000;
+let ready: { at: number; value: Readiness } | undefined;
+let readyRunning: Promise<Readiness> | undefined;
 
 /** f mit Zeitgrenze; der Zeitgeber wird in jedem Fall aufgeräumt. */
 async function within<T>(f: () => Promise<T>, timeoutMs: number): Promise<T> {
@@ -24,20 +41,36 @@ async function within<T>(f: () => Promise<T>, timeoutMs: number): Promise<T> {
   }
 }
 
-/** Alle Prüfungen parallel, je höchstens timeoutMs. */
-export async function readiness(timeoutMs = 5000): Promise<{ ok: boolean; checks: Record<string, string> }> {
-  const out: Record<string, string> = {};
-  await Promise.all(
-    [...checks].map(async ([name, f]) => {
-      try {
-        await within(f, timeoutMs);
-        out[name] = "ok";
-      } catch (e) {
-        out[name] = (e as Error).message || "Fehler";
-      }
-    }),
-  );
-  return { ok: Object.values(out).every((v) => v === "ok"), checks: out };
+/**
+ * Alle Prüfungen parallel, je höchstens timeoutMs; das Ergebnis gilt maxAgeMs, gleichzeitige Abfragen teilen sich einen
+ * Lauf (der Weg ist öffentlich und nicht gedrosselt).
+ */
+export async function readiness(timeoutMs = 5000, maxAgeMs = READY_CACHE_MS): Promise<Readiness> {
+  if (ready && Date.now() - ready.at < maxAgeMs) return { ...ready.value, fresh: false };
+  if (readyRunning) return { ...(await readyRunning), fresh: false };
+  readyRunning = (async () => {
+    const out: Readiness["checks"] = {};
+    const details: Record<string, string> = {};
+    const asked = checks.size;
+    await Promise.all(
+      [...checks].map(async ([name, f]) => {
+        try {
+          await within(f, timeoutMs);
+          out[name] = "ok";
+        } catch (e) {
+          out[name] = "nicht bereit";
+          details[name] = (e as Error).message || "Fehler";
+        }
+      }),
+    );
+    const value: Readiness = { ok: Object.values(out).every((v) => v === "ok"), checks: out, details, fresh: true };
+    // nur merken, wenn sich die Prüfungen währenddessen nicht geändert haben
+    if (checks.size === asked) ready = { at: Date.now(), value };
+    return value;
+  })().finally(() => {
+    readyRunning = undefined;
+  });
+  return readyRunning;
 }
 
 // ---------------------------------------------------------------- Dienstzustand

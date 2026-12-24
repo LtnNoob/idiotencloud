@@ -2,7 +2,7 @@
 // danach läuft der Lebenszyklus-Abgleich für den Benutzer sofort (Postfach, Rollen, Sperre).
 // Antworten wie Graph: POST 201 mit Objekt, PATCH/DELETE/$ref 204, Fehler Request_BadRequest/…ResourceNotFound/…RequestDenied.
 import type { FastifyReply, FastifyRequest } from "fastify";
-import type { Caller } from "../auth.js";
+import { requireTrustedClient, type Caller } from "../auth.js";
 import { GraphError, Upstream } from "../errors.js";
 import type { Parameter, Schluessel } from "../i18n/index.js";
 import { auth } from "../files/runtime.js";
@@ -56,6 +56,8 @@ async function ctx(req: FastifyRequest, area: "users" | "groups"): Promise<Ctx> 
   const rt = lifecycleRuntime();
   if (!rt?.writer) throw new GraphError(501, "notImplemented", "directory.writeNotConfigured");
   requireAdmin(caller, area, rt.settings.adminGroups);
+  // Schreiben ins AD nicht mit dem Token eines Connectors oder selbst registrierten Clients
+  requireTrustedClient(caller);
   return { caller, rt: rt as Ctx["rt"], w: rt.writer };
 }
 

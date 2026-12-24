@@ -9,7 +9,8 @@
 //   Werkzeug selbst auf, sieht die Person nur eine Frage – erlaubt wird dadurch nichts.
 // Greppbar: "claude-abo freigabe angefragt|beantwortet" (assistant/hub.ts).
 import { z } from "zod";
-import { TOOLS } from "./tools.js";
+import { grantTicket } from "./pending.js";
+import { approvalDetails, TOOLS, type ToolContext } from "./tools.js";
 
 export const APPROVAL_TOOL = "request_approval";
 export const CONVERSATION_HEADER = "x-igraph-conversation";
@@ -30,11 +31,21 @@ export const approvalInput = z.object({
 const OUTWARD = new Set(TOOLS.filter((t) => t.outward).map((t) => t.name));
 const answer = (o: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(o) }] });
 
-/** Antwort für Claude Code: nur nach ausdrücklicher Zustimmung der Person "allow". */
-export async function approve(userId: string, conversation: string, a: z.infer<typeof approvalInput>) {
+/**
+ * Antwort für Claude Code: nur nach ausdrücklicher Zustimmung der Person "allow". Gezeigt wird der Person, was wirklich
+ * hinausgeht (approvalDetails: bei send_draft Empfänger, Betreff und Textanfang des Entwurfs, nicht nur seine Kennung);
+ * lässt sich das nicht ermitteln, gibt es keine Frage und keine Freigabe. Claude Code bekommt die Eingabe unverändert zurück.
+ */
+export async function approve(userId: string, conversation: string, a: z.infer<typeof approvalInput>, ctx?: ToolContext) {
   const name = a.tool_name.startsWith("mcp__graph__") ? a.tool_name.slice("mcp__graph__".length) : "";
   if (!OUTWARD.has(name)) return answer({ behavior: "deny", message: "This tool cannot be approved here." });
   if (!handler) return answer({ behavior: "deny", message: "Approval is not available." });
-  const ok = await handler(userId, conversation, name, a.input ?? {}).catch(() => false);
+  let shown: Record<string, unknown> | undefined = a.input ?? {};
+  if (ctx) shown = await approvalDetails(ctx, name, a.input ?? {}).catch(() => undefined);
+  if (!shown) return answer({ behavior: "deny", message: "The draft could not be loaded, so the user cannot be asked to approve sending it." });
+  const ok = await handler(userId, conversation, name, shown).catch(() => false);
+  // Nachweis für /mcp: genau dieser Aufruf (Person, Unterhaltung, Werkzeug, Argumente) ist erlaubt, einmal (mcp/pending.ts).
+  // Ohne ihn führt /mcp ein Werkzeug mit Außenwirkung aus einer Claude-Code-Unterhaltung nicht aus.
+  if (ok) grantTicket(userId, conversation, name, a.input ?? {});
   return ok ? answer({ behavior: "allow", updatedInput: a.input ?? {} }) : answer({ behavior: "deny", message: "The user declined. Do not retry; ask the user what to change instead." });
 }

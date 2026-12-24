@@ -22,6 +22,7 @@ import type { MailBackend } from "../mail/types.js";
 import { resolveDriveId, type DriveSelector } from "../files/drive.js";
 import { OpenCloud, spacePath } from "../files/opencloud.js";
 import { InvalidUser, lookupUser } from "./identity.js";
+import { authorize } from "./permissions.js";
 import { services } from "./services.js";
 import { kv } from "./store.js";
 import {
@@ -60,6 +61,23 @@ export function parseResource(resource: string): { mailbox?: string; target: Tar
   if ((x = /^mailFolders\/([^/]+)\/messages$/i.exec(rest))) return { mailbox, target: { kind: "messages", folder: x[1] } };
   if (/^drive\/root$/i.test(rest)) return { mailbox, target: { kind: "drive" } };
   return undefined;
+}
+
+/**
+ * Graph-Pfad der beobachteten Ressource in der Schreibweise der Routen ("/v1.0/users/{x}/messages" …). Darauf wird ein
+ * Abo berechtigt (lib/permissions.ts) – abgeleitet aus genau der Zerlegung, mit der der Abgleich später arbeitet, nicht
+ * aus der Zeichenkette des Aufrufers (users('x')/…, V1.0/…, Gross-/Kleinschreibung).
+ */
+export function resourcePath(p: { mailbox?: string; target: Target }): string {
+  const t = p.target;
+  const seg = encodeURIComponent;
+  if (t.kind === "drive" && t.drive !== undefined) return `/v1.0/drives/${seg(t.drive)}/root`;
+  const base = p.mailbox === undefined ? "/v1.0/me" : `/v1.0/users/${seg(p.mailbox)}`;
+  if (t.kind === "events") return base + (t.calendar === undefined ? "/events" : t.calendar === "default" ? "/calendar/events" : `/calendars/${seg(t.calendar)}/events`);
+  if (t.kind === "contacts") return base + (t.folder === undefined ? "/contacts" : `/contactFolders/${seg(t.folder)}/contacts`);
+  if (t.kind === "tasks") return `${base}/todo/lists/${seg(t.list)}/tasks`;
+  if (t.kind === "messages") return base + (t.folder === undefined ? "/messages" : `/mailFolders/${seg(t.folder)}/messages`);
+  return `${base}/drive/root`;
 }
 
 /** Laufwerks-Abo? (Graph erlaubt dort nur changeType "updated") */
@@ -241,6 +259,9 @@ const isGone = (e: unknown) => (e as { status?: number }).status === 404;
 export async function scanSubscription(s: Subscription, opts: { baseline?: boolean } = {}): Promise<number> {
   const parsed = parseResource(s.resource);
   if (!parsed) return 0;
+  // Abo einer Anwendung: ihre Rollen gelten für die Ressource (erneut geprüft – auch für Abos, die vor der Prüfung beim
+  // Anlegen entstanden sind). Delegierte Abos prüft die Anbindung bei jedem Zugriff selbst (Freigabe, backend/real.ts).
+  if (s.owner?.app) await authorize(syntheticCaller(s), "GET", resourcePath(parsed));
   const prev = opts.baseline ? undefined : await kv().get<SubState>(STATE_NS, s.id);
   const next: SubState = { resources: {}, at: new Date().toISOString() };
   const out: ChangeNotification[] = [];

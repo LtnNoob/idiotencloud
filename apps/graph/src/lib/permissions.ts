@@ -6,13 +6,13 @@
 //   /me ist wie bei Graph ein Fehler (400). Unbekannte Pfade sind für Anwendungen gesperrt.
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { authenticate, hasAuthOverride, type Caller } from "../auth.js";
-import { GraphError } from "../errors.js";
+import { GraphError, Unauthorized } from "../errors.js";
 import { isSelf } from "./identity.js";
 
-export type Area = "mail" | "mailboxSettings" | "calendar" | "contacts" | "tasks" | "files" | "users" | "groups";
+export type Area = "mail" | "mailboxSettings" | "calendar" | "contacts" | "tasks" | "people" | "files" | "users" | "groups";
 
 /** Bereiche, in denen fremde Daten eine Freigabe brauchen (delegiert). Dateien prüft OpenCloud selbst. */
-const PERSONAL: ReadonlySet<Area> = new Set(["mail", "mailboxSettings", "calendar", "contacts", "tasks"]);
+const PERSONAL: ReadonlySet<Area> = new Set(["mail", "mailboxSettings", "calendar", "contacts", "tasks", "people"]);
 
 interface AreaRule {
   area: Area;
@@ -49,6 +49,8 @@ export const RULES: AreaRule[] = [
   },
   { area: "contacts", match: /^\/(contacts|contactFolders)(\/|$)/, read: ["Contacts.Read", "Contacts.ReadWrite"], write: ["Contacts.ReadWrite"] },
   { area: "tasks", match: /^\/todo(\/|$)/, read: ["Tasks.Read.All", "Tasks.ReadWrite.All"], write: ["Tasks.ReadWrite.All"] },
+  // Personen (aus gesendeter Post, Terminen, Kontakten): delegiert nur die eigenen – für "people" gibt es keine Freigabe
+  { area: "people", match: /^\/people(\/|$)/, read: ["People.Read.All"], write: ["People.Read.All"] },
   {
     area: "files",
     match: /^\/(drive|drives)(\/|$)/,
@@ -88,7 +90,7 @@ export type Decision =
   | { kind: "public" }
   | { kind: "check"; area: Area; roles: string[]; userId?: string; me: boolean }
   | { kind: "delegatedOnly" }
-  | { kind: "unmapped" };
+  | { kind: "unmapped"; userId?: string };
 
 function needOf(rule: AreaRule, method: string, rest: string): string[] {
   if (rule.send && method === "POST" && rule.send.match.test(rest)) return rule.send.roles;
@@ -114,7 +116,7 @@ export function decide(method: string, path: string): Decision {
     const rest = m[2] ?? "";
     const rule = RULES.find((r) => r.match.test(rest));
     if (rule) return { kind: "check", area: rule.area, roles: needOf(rule, method, rest), userId, me: false };
-    return { kind: "unmapped" };
+    return { kind: "unmapped", userId };
   }
   if (path === "/v1.0/users") return { kind: "check", area: "users", roles: needOf(USERS, method, ""), me: false };
   // Berichte: Anwendungen mit Reports.Read.All; delegiert prüft die Route die Admin-Gruppe
@@ -175,38 +177,81 @@ export async function authorize(caller: Caller, method: string, path: string, d:
     if (!d.roles.some((r) => caller.app!.roles.includes(r))) throw denied(d.area);
     return;
   }
+  // /users/{fremd}/… ohne Regel: unbekannt, was dort liegt – delegiert nur für den Aufrufer selbst
+  if (d.kind === "unmapped" && d.userId !== undefined && !isSelf(caller, d.userId)) throw AccessDenied();
   if (d.kind !== "check") return;
   if (d.userId !== undefined && PERSONAL.has(d.area) && !isSelf(caller, d.userId)) {
     if (!(await isShared(caller, d.userId, d.area, method, path))) throw AccessDenied();
   }
 }
 
-/** Ressource eines Abos ("me/messages", "users/{id}/events" …) wie einen GET darauf prüfen. */
-export async function authorizeSubscriptionResource(caller: Caller, resource: string) {
-  const p = "/v1.0/" + resource.replace(/^\/+/, "").replace(/^v1\.0\//, "").split("?")[0];
-  await authorize(caller, "GET", p);
+/**
+ * Pfad, auf dem entschieden wird: das Muster der zugestellten Route, die Parameter mit den Werten des Routers.
+ * Nicht die rohe Adresse – der Router dekodiert %-Schreibweisen und schneidet an "#"/"?" ab, bevor er zustellt:
+ * "…/messages/{id}/sen%64" landet auf …/send, "…/%6dessageRules" auf …/messageRules, "…/events#/getSchedule" auf
+ * …/events. Auf der rohen Adresse griffen dort die falschen Regeln (Senden ohne Mail.Send, Regeln ohne
+ * MailboxSettings.*, Schreiben als Lesen).
+ */
+export function decisionPath(pattern: string, params: Record<string, unknown>): string {
+  const enc = (v: unknown) => encodeURIComponent(typeof v === "string" ? v : "");
+  return pattern
+    .split("/")
+    .map((s) => (s === "*" ? enc(params["*"]) : s.startsWith(":") ? enc(params[s.slice(1)]) : s))
+    .join("/");
 }
 
-const pathOf = (req: FastifyRequest) => req.url.split("?")[0];
+/**
+ * Wege, die ohne Authorization-Kopf bis zur Route durchgehen: die öffentlichen (PUBLIC: Betrieb, vorab berechtigte
+ * Upload-URLs – deren Sitzungs-ID prüfen die Routen selbst in onRequest –, /internal, /mcp, /companion/v1) und $batch
+ * (kleiner JSON-Körper; jede Teilanfrage läuft einzeln durch diesen Hook).
+ */
+const tokenless = (path: string) => PUBLIC.test(path) || path === "/v1.0/$batch";
+
+/** Ab dieser angekündigten Körpergrösse braucht eine Anfrage auf nicht-öffentlichen Wegen einen Authorization-Kopf. */
+export const UNAUTHENTICATED_BODY_MAX = 64 * 1024;
+
+/** Kündigt die Anfrage einen Körper über der Grenze an (Content-Length) oder einen unbekannter Länge (Transfer-Encoding)? */
+function declaresLargeBody(req: FastifyRequest): boolean {
+  if (req.headers["transfer-encoding"] !== undefined) return true;
+  const n = Number(req.headers["content-length"] ?? 0);
+  return !Number.isFinite(n) || n > UNAUTHENTICATED_BODY_MAX;
+}
 
 /**
- * Globaler Hook. Er greift, sobald ein Aufrufer feststellbar ist (Authorization-Kopf oder Test-Anmeldung);
- * ohne Kopf melden die Routen selbst 401. Nicht vorhandene Routen bleiben 404.
+ * Globaler Hook: prüft den Aufrufer (Authorization-Kopf oder Test-Anmeldung) gegen die Entscheidung – auch ein
+ * ungültiges Token endet hier mit 401, vor dem Einlesen des Körpers. Ohne Kopf melden die Routen selbst 401; grosse
+ * Körper ohne Kopf lehnt schon der Hook ab. Nicht vorhandene Routen bleiben 404.
+ * throttle: Drosselung (lib/throttle.ts) – abgerechnet wird, sobald feststeht, wer anfragt (geprüfter Aufrufer, sonst Adresse).
  */
-export function installPermissions(app: FastifyInstance) {
+export function installPermissions(app: FastifyInstance, throttle?: { charge(req: FastifyRequest): void }) {
   app.addHook("onRequest", async (req) => {
-    if (req.is404 || !req.routeOptions.url) return;
-    const path = pathOf(req);
+    const header = !!req.headers.authorization;
+    if (req.is404 || !req.routeOptions.url) {
+      if (header) throttle?.charge(req);
+      return;
+    }
+    const path = decisionPath(req.routeOptions.url, req.params as Record<string, unknown>);
     const d = decide(req.method, path);
-    if (d.kind === "public") return;
-    if (!req.headers.authorization && !hasAuthOverride()) return;
-    await authorize(await authenticate(req), req.method, path, d);
-  });
-  // Abos: die Ressource steht im Körper, daher erst nach dem Einlesen prüfen
-  app.addHook("preHandler", async (req) => {
-    if (req.method !== "POST" || pathOf(req) !== "/v1.0/subscriptions") return;
-    if (!req.headers.authorization && !hasAuthOverride()) return;
-    const resource = (req.body as { resource?: unknown } | undefined)?.resource;
-    if (typeof resource === "string" && resource) await authorizeSubscriptionResource(await authenticate(req), resource);
+    if (!header && !hasAuthOverride()) {
+      // Ohne Anmeldung wird ein nennenswerter Körper nur auf den wirklich tokenlosen Wegen gelesen; alles andere endet
+      // hier, BEVOR Fastify ihn einliest (sonst lädt jeder ohne Konto bis zu 260 MB je Anfrage in den Arbeitsspeicher).
+      // Kleine Körper gehen weiter bis zur Route, die wie bisher selbst 401 meldet (Anmeldung der Bereiche).
+      if (!tokenless(path) && declaresLargeBody(req)) throw Unauthorized("auth.tokenEmpty");
+      return;
+    }
+    // Wege mit eigener Prüfung in der Route (/mcp, /internal, /companion, Upload-URLs): der Kopf ist hier ungeprüft
+    if (PUBLIC.test(path)) {
+      throttle?.charge(req);
+      return;
+    }
+    let caller: Caller;
+    try {
+      caller = await authenticate(req);
+    } catch (e) {
+      throttle?.charge(req); // ungültiges Token: zählt auf die Adresse
+      throw e;
+    }
+    throttle?.charge(req);
+    await authorize(caller, req.method, path, d);
   });
 }

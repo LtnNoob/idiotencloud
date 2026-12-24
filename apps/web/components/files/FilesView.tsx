@@ -114,7 +114,7 @@ export function FilesView() {
   const newParam = params.get("new");
   const handledNew = useRef(false);
   useEffect(() => {
-    if (!newParam || handledNew.current || !me.data) return;
+    if (!newParam || handledNew.current || !me.data || !["document", "spreadsheet", "presentation"].includes(newParam)) return;
     handledNew.current = true;
     void createOffice(newParam as "document" | "spreadsheet" | "presentation", true);
     // eslint-disable-next-line react-hooks/exhaustive-deps

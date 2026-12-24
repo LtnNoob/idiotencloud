@@ -192,7 +192,7 @@ export function Bildschirm({ api }: { api: BildschirmApi }) {
       </section>
     );
   }
-  // Die ganze Kette, wie Alex sie zählt: 1 = IdiotenCloud (liegt hinter uns), 2–4 = im Tunnel, 5 = am Rechner
+  // Die ganze Kette, wie der Betreiber sie zählt: 1 = IdiotenCloud (liegt hinter uns), 2–4 = im Tunnel, 5 = am Rechner
   const kette = (
     <ol className={s.steps}>
       {[t("chainStep1"), t("chainStep2"), t("chainStep3"), t("chainStep4"), t("chainStep5")].map((text, i) => {

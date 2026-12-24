@@ -8,7 +8,9 @@ export async function generateMetadata() {
 
 export default async function SignedOut({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const t = await getTranslations();
-  const { error } = await searchParams;
+  const { error: raw } = await searchParams;
+  // nur Fehlercodes nach OAuth-Art; freier Text aus der Adresse erscheint nicht auf der Seite
+  const error = raw === undefined ? undefined : /^[a-z_]{1,40}$/.test(raw) ? raw : "error";
   return (
     <main style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div className="ic-card ic-card-pad" style={{ width: "100%", maxWidth: 420, display: "flex", flexDirection: "column", gap: 14, alignItems: "flex-start" }}>

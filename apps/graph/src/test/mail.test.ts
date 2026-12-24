@@ -704,7 +704,11 @@ test("grosse Nachricht (> 1 MB): Anzeige über Datenstrom, gleiche Felder wie kl
   assert.equal(att.size, 2 * 1024 * 1024);
 });
 
-test("createUploadSession: Grenzen und Fehler wie Graph", async () => {
+test("createUploadSession: Grenzen und Fehler wie Graph", async (t) => {
+  // grosse Körper werden ohne Anmeldung gar nicht erst gelesen (401 im Berechtigungs-Hook): Test-Anmeldung auch dort
+  const { setAuthOverride } = await import("../auth.js");
+  setAuthOverride(async () => caller);
+  t.after(() => setAuthOverride(undefined));
   const d = await draft();
   const small = await send("POST", `/v1.0/me/messages/${d.id}/attachments/createUploadSession`, { AttachmentItem: { attachmentType: "file", name: "x", size: 1000 } });
   assert.equal(small.statusCode, 400);

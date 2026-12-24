@@ -1,8 +1,10 @@
 // opencode-Konfiguration eines Benutzers (als OPENCODE_CONFIG_CONTENT an den Prozess, nie als Datei):
 // - nur die Anbieter, die der Benutzer angebunden hat (enabled_providers), Schlüssel aus dem Tresor;
 // - die Graph als einziger MCP-Server, mit dem an die Sitzung gebundenen Zugang (mcp/grants.ts) – kein Langzeit-Token;
-// - alle eingebauten Werkzeuge mit Zugriff auf Rechner, Dateisystem oder Netz (bash, read, edit, webfetch …) gesperrt:
-//   der Assistent arbeitet ausschliesslich über die Graph mit den Rechten des Benutzers;
+// - Werkzeuge als Positivliste: permission beginnt mit "*": "deny", erlaubt sind nur die Werkzeuge der Graph und die
+//   Aufgabenliste; zusätzlich bleiben alle bekannten eingebauten Werkzeuge mit Zugriff auf Rechner, Dateisystem oder
+//   Netz (bash, read, edit, webfetch …) ausdrücklich gesperrt: der Assistent arbeitet ausschliesslich über die Graph
+//   mit den Rechten des Benutzers;
 // - Werkzeuge, die im Namen des Benutzers etwas verschicken (Mail, Einladung), fragen vorher (Freigabe in der Oberfläche).
 // - "Claude (eigenes Abo)": nur wenn die Person bei Claude Code angemeldet ist; eigenes Anbieter-Modul (claude-provider.ts,
 //   per file:// geladen), das das echte `claude -p` startet – mit demselben MCP-Zugang, aber in Claude Codes eigener
@@ -82,6 +84,7 @@ export function claudeProvider(c: ClaudeConfig, mcpUrl: string, grant: string, l
     marker: ASSISTANT_MARKER,
     env: c.env,
     language,
+    models: c.models,
   };
   return {
     npm: c.module,
@@ -121,7 +124,12 @@ export function buildConfig(i: BuildConfigInput): Record<string, unknown> {
   const builtinPerm = Object.fromEntries([...BUILTIN_OFF, "external_directory", "doom_loop"].map((t) => [t, "deny"]));
   const writeTools = TOOLS.filter((t) => !t.readOnly).map((t) => mcpToolName(t.name));
   const askTools = TOOLS.filter((t) => t.outward).map((t) => mcpToolName(t.name));
-  const permission = { ...builtinPerm, todowrite: "allow", ...Object.fromEntries(askTools.map((t) => [t, "ask"])) };
+  // Positivliste: zuerst "alles verboten" ("*", bei opencode gewinnt die letzte passende Regel), danach ausdrücklich
+  // erlaubt nur die Werkzeuge der Graph (sendende mit Rückfrage) und die Aufgabenliste. Bringt eine neue opencode-Version
+  // ein Werkzeug mit, das BUILTIN_OFF nicht kennt, bleibt es damit gesperrt. Die Negativliste (tools/builtinPerm) bleibt
+  // zusätzlich stehen: die Wirkung von "*" ist nur am Verhalten von opencode belegbar, nicht hier im Repo.
+  const graphTools = Object.fromEntries(TOOLS.map((t) => [mcpToolName(t.name), "allow"]));
+  const permission: Record<string, string> = { "*": "deny", ...builtinPerm, ...graphTools, todowrite: "allow", ...Object.fromEntries(askTools.map((t) => [t, "ask"])) };
   const planPermission = { ...permission, ...Object.fromEntries(writeTools.map((t) => [t, "deny"])) };
   return {
     $schema: "https://opencode.ai/config.json",

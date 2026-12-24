@@ -15,6 +15,8 @@ export interface Connection {
   deviceId: string;
   userId: string;
   connectedAt: number;
+  /** Version des Begleiters an dieser Verbindung (ab 1.1 prüft er Unterschriften und beantwortet jeden Auftrag) */
+  version?: string;
   send: (cmd: Command) => void;
   close: () => void;
 }

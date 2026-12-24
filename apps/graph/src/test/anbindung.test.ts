@@ -432,5 +432,6 @@ test("/healthz lebt immer, /readyz meldet Prüfungen (503 bei Fehler)", async ()
   addReadinessCheck("jwks", async () => { throw new Error("weg"); });
   const r = await app.inject({ method: "GET", url: "/readyz" });
   assert.equal(r.statusCode, 503);
-  assert.deepEqual(r.json().checks, { postgres: "ok", jwks: "weg" });
+  // öffentlich: nur "ok"/"nicht bereit", der Fehlertext steht im Log
+  assert.deepEqual(r.json().checks, { postgres: "ok", jwks: "nicht bereit" });
 });

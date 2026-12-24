@@ -7,7 +7,10 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Caller } from "../auth.js";
 import { config } from "../config.js";
+import { Forbidden } from "../errors.js";
+import { isSelf } from "../lib/identity.js";
 import { parseOData, pick } from "../lib/odata.js";
+import { AccessDenied, MeNeedsUser } from "../lib/permissions.js";
 import { mailHooks } from "../mail/context.js";
 import { wellKnownName } from "../mail/convert.js";
 import { featuresOf, parseHeaderBlock } from "../mail/inference.js";
@@ -31,9 +34,10 @@ function weight(when: number, now: number) {
   return Math.pow(0.5, Math.abs(now - when) / HALF_LIFE);
 }
 
-async function collect(req: FastifyRequest, caller: Caller, mailbox: string | undefined): Promise<Acc[]> {
+async function collect(req: FastifyRequest, caller: Caller, mailbox: string | undefined): Promise<{ list: Acc[]; failed: number }> {
   const now = Date.now();
   const acc = new Map<string, Acc>();
+  let failed = 0;
   let owner = (mailbox ?? caller.email ?? caller.username).toLowerCase();
   const hit = (address: string | undefined, name: string | undefined, f: (a: Acc) => void) => {
     const a = (address ?? "").trim().toLowerCase();
@@ -61,6 +65,7 @@ async function collect(req: FastifyRequest, caller: Caller, mailbox: string | un
       await mb.close();
     }
   } catch (e) {
+    failed++;
     req.log.warn({ err: (e as Error).message }, "Personen: Gesendete Elemente nicht lesbar");
   }
 
@@ -85,6 +90,7 @@ async function collect(req: FastifyRequest, caller: Caller, mailbox: string | un
       }
     }
   } catch (e) {
+    failed++;
     req.log.warn({ err: (e as Error).message }, "Personen: Kalender nicht lesbar");
   }
 
@@ -92,12 +98,13 @@ async function collect(req: FastifyRequest, caller: Caller, mailbox: string | un
   try {
     for (const c of await mailHooks().contacts(caller, mailbox)) hit(c.address, c.name, (x) => { if (!x.contact) { x.contact = true; x.score += 2; } });
   } catch (e) {
+    failed++;
     req.log.warn({ err: (e as Error).message }, "Personen: Kontakte nicht lesbar");
   }
 
   const list = [...acc.values()].sort((a, b) => b.score - a.score || b.last - a.last || a.address.localeCompare(b.address));
   req.log.info({ postfach: owner, personen: list.length }, "Personen: Relevanz berechnet");
-  return list;
+  return { list, failed };
 }
 
 const domain = (a: string) => a.slice(a.lastIndexOf("@") + 1);
@@ -134,9 +141,23 @@ export async function peopleRoutes(app: FastifyInstance) {
     app.get(`${prefix}/people`, { schema: { summary: "List people relevant to the user (sent mail, meetings, contacts)", tags: ["Users"], security: [{ bearer: [] }] } }, async (req) => {
       const caller = await mailHooks().auth(req);
       const mailbox = (req.params as { userId?: string }).userId;
-      const key = (mailbox ?? caller.email ?? caller.id).toLowerCase();
+      // Vor jedem Blick in den Zwischenspeicher: delegiert nur die eigene Personenliste (auch für Freigabe-Inhaber –
+      // sie ist aus Gesendetem, Terminen und Kontakten des Inhabers berechnet); Anwendungen nur mit People.Read.All
+      // und nur über /users/{id}.
+      if (caller.app) {
+        if (mailbox === undefined) throw MeNeedsUser();
+        if (!caller.app.roles.includes("People.Read.All")) throw Forbidden();
+      } else if (!isSelf(caller, mailbox)) throw AccessDenied();
+      // Schlüssel mit Aufrufer: niemand liest oder überschreibt den Eintrag eines anderen
+      const key = `${caller.id}\u0000${(mailbox ?? caller.email ?? caller.id).trim().toLowerCase()}`;
       let c = cache.get(key);
-      if (!c || Date.now() - c.at > TTL) cache.set(key, (c = { at: Date.now(), list: await collect(req, caller, mailbox) }));
+      if (!c || Date.now() - c.at > TTL) {
+        const r = await collect(req, caller, mailbox);
+        c = { at: Date.now(), list: r.list };
+        // alle Quellen gestört: nichts merken (sonst stünde fünf Minuten lang eine leere Liste da)
+        if (r.failed < 3) cache.set(key, c);
+        if (cache.size > 5000) for (const [k, e] of cache) if (Date.now() - e.at > TTL) cache.delete(k);
+      }
       const q = parseOData(req.query as Obj, 1000);
       const s = q.search?.toLowerCase().trim();
       const all = s ? c.list.filter((a) => a.address.includes(s) || a.name.toLowerCase().includes(s)) : c.list;

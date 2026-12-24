@@ -16,6 +16,7 @@ import { resolve } from "node:path";
 import { AssistantHub, setAssistantHub } from "./assistant/hub.js";
 import { AssistantKeys } from "./assistant/keys.js";
 import { ClaudeAccount } from "./assistant/claude-account.js";
+import { FernStarter } from "./assistant/laeufer-client.js";
 import { setGrantLog } from "./mcp/grants.js";
 
 const missing = missingConfig();
@@ -61,13 +62,22 @@ setGrantLog(logInfoWarn);
 let hub: AssistantHub | undefined;
 if (config.assistant.opencodeBin && config.vaultKey) {
   const passEnv = ["NODE_EXTRA_CA_CERTS", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"];
+  // Betrieb: Fremdprogramme startet der Läufer (eigener Container, eigener Benutzer je Person), nie die Graph selbst.
+  // Adresse ohne brauchbares Geheimnis ist ein Einrichtungsfehler: dann lieber nicht starten als unbemerkt lokal.
+  if (config.assistant.runnerUrl && config.assistant.runnerSecret.length < 32) {
+    console.error("ASSISTANT_RUNNER_URL ist gesetzt, aber ASSISTANT_RUNNER_SECRET fehlt oder ist zu kurz (mindestens 32 Zeichen)");
+    process.exit(1);
+  }
+  const starter = config.assistant.runnerUrl ? new FernStarter({ url: config.assistant.runnerUrl, secret: config.assistant.runnerSecret }) : undefined;
+  app.log.info(starter ? `Assistent: Programme laufen im Läufer (${config.assistant.runnerUrl})` : "ASSISTANT_RUNNER_URL fehlt: Assistent startet Programme lokal im eigenen Prozessraum (nur Entwicklung)");
   // "Claude (eigenes Abo)": nur mit ASSISTANT_CLAUDE_BIN
   const claude = config.assistant.claudeBin
-    ? new ClaudeAccount({ command: config.assistant.claudeBin, dataDir: resolve(config.assistant.dataDir), models: config.assistant.claudeModels, pty: config.assistant.claudePty, passEnv, log: logInfoWarn })
+    ? new ClaudeAccount({ command: config.assistant.claudeBin, dataDir: resolve(config.assistant.dataDir), models: config.assistant.claudeModels, pty: config.assistant.claudePty, passEnv, starter, log: logInfoWarn })
     : undefined;
   if (!claude) app.log.info("ASSISTANT_CLAUDE_BIN fehlt: Claude (eigenes Abo) aus");
   hub = new AssistantHub({
     claude,
+    starter,
     command: config.assistant.opencodeBin,
     dataDir: resolve(config.assistant.dataDir),
     mcpUrl: config.assistant.mcpUrl || `http://127.0.0.1:${config.port}/mcp`,

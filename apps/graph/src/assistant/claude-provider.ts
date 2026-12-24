@@ -57,7 +57,12 @@ export interface ClaudeAboOptions {
   language?: string;
   /** Höchstdauer eines Laufs */
   timeoutMs?: number;
+  /** eingerichtete Modelle (ASSISTANT_CLAUDE_MODELS): nur diese gehen als --model an claude */
+  models?: string[];
 }
+
+/** Modell-Kennung als Wert eines Schalters: nie mit "-" am Anfang (wäre für claude ein eigener Schalter) */
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
 
 // ---------------------------------------------------------------- AI-SDK-Typen (v3, nur was hier gebraucht wird)
 type Part = { type: string; [k: string]: unknown };
@@ -140,6 +145,7 @@ class ClaudeAboModel {
 
   private plan(opts: CallOptions, forceNew = false): Plan {
     const o = this.o;
+    if (!MODEL_ID.test(this.modelId) || (o.models?.length && !o.models.includes(this.modelId))) throw new Error("claude-abo: unknown model");
     const lang = o.language ?? "en";
     const system = opts.prompt.filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n\n");
     const msgs = opts.prompt.filter((m) => m.role !== "system");

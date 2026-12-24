@@ -5,6 +5,7 @@ import { getDiscovery, originFor, pkceChallenge, randomToken } from "@/lib/serve
 import { seal } from "@/lib/server/seal";
 import { cookieOptions } from "@/lib/server/session";
 import { safeReturnTo } from "@/lib/server/returnto";
+import { flowCookie, flowCookiePath } from "@/lib/betrieb";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
   const verifier = randomToken(48);
   const redirectUri = `${origin}/api/auth/callback`;
   const store = await cookies();
-  store.set("ic_flow", seal({ state, nonce, verifier, returnTo, redirectUri }, "flow"), { ...cookieOptions(600), path: "/api/auth" });
+  store.set(flowCookie(), seal({ state, nonce, verifier, returnTo, redirectUri }, "flow"), { ...cookieOptions(600), path: flowCookiePath() });
   // stufe=cloudpc: Nachfrage für den Cloud-PC. Keycloak fragt dann das AD-Kennwort neu ab (prompt=login) und verlangt
   // wegen des Scopes "cloudpc" einen Einmalcode; der bestandene Einmalcode steht danach als amr im Token (Ansible-Repo
   // tools/keycloak/cloudpc_nachfrage.sh). Die Graph gibt ein Tunnel-Ticket nur mit diesem Vermerk.

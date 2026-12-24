@@ -41,7 +41,16 @@ export interface RunInfo { id: string; projectId: string; sessionId: string | nu
 export interface PairingCode { code: string; expiresDateTime: string; serverUrl: string }
 export interface Question { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }
 /** Freigabe-Frage; bei Rückfragen (AskUserQuestion) mit `questions`, bei Plänen (ExitPlanMode) mit `plan`; `rule` = Regel für "immer erlauben" */
-export interface Permission { id: string; tool: string; input: Record<string, string>; rule?: string | null; questions?: Question[]; plan?: string }
+export interface Permission {
+  id: string; tool: string; input: Record<string, string>; rule?: string | null; questions?: Question[]; plan?: string;
+  /** die Frage, wie sie ankam: die Antwort unterschreibt den Hash davon mit (frageHash) – gebunden an das Angezeigte */
+  raw: Record<string, unknown>;
+}
+/** bestätigter Browser auf einem Rechner (Liste des Begleiters) */
+export interface TrustedKey { kid: string; name: string; addedDateTime: string | null }
+/** Schlüssel eines neuen Browsers, der auf Freigabe wartet (nur in der Graph zwischengelagert, nicht vertraut) */
+export interface PendingKey { kid: string; key: string; name: string; createdDateTime: string }
+export interface KeysInfo { supported: boolean; required: boolean; value: TrustedKey[]; pending: PendingKey[] }
 export type PermissionMode = "auto" | "default" | "acceptEdits" | "plan";
 export type Decision = "allow" | "allowAlways" | "deny";
 
@@ -183,6 +192,7 @@ export function applyRunEvent(l: Live, event: string, d: any, seq: number): Live
         id: d.id, tool: d.tool, input: d.input ?? {}, rule: typeof d.rule === "string" ? d.rule : null,
         ...(Array.isArray(d.questions) && d.questions.length ? { questions: d.questions as Question[] } : {}),
         ...(typeof d.plan === "string" ? { plan: d.plan } : {}),
+        raw: d,
       }];
       return { ...next, items };
     case "permissionReplied":

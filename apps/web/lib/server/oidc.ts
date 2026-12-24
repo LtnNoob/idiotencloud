@@ -94,7 +94,13 @@ function toSession(t: TokenResponse, prev?: Session, client?: "test"): Session {
 
 export async function exchangeCode(code: string, verifier: string, redirectUri: string, nonce: string): Promise<Session> {
   const t = await tokenRequest({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri });
-  if (t.id_token && decodeJwt(t.id_token).nonce !== nonce) throw new OidcError("invalid_nonce", "Anmeldung abgelehnt (Nonce stimmt nicht).");
+  if (t.id_token) {
+    const c = decodeJwt(t.id_token);
+    if (c.nonce !== nonce) throw new OidcError("invalid_nonce", "Anmeldung abgelehnt (Nonce stimmt nicht).");
+    // Das Token kommt über TLS direkt vom Token-Endpunkt; Empfänger und Ablauf werden trotzdem geprüft
+    const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
+    if (!aud.includes(serverConfig.clientId) || typeof c.exp !== "number" || c.exp * 1000 < Date.now() - 60000) throw new OidcError("invalid_token", "Anmeldung abgelehnt (ID-Token passt nicht).");
+  }
   return toSession(t);
 }
 

@@ -3,12 +3,15 @@ import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import { authenticate } from "../auth.js";
 import { config } from "../config.js";
-import { BadRequest, NotFound } from "../errors.js";
+import { BadRequest, GraphError, NotFound } from "../errors.js";
 import { webhookHostProblem } from "../lib/netguard.js";
-import { baselineSubscription, isDriveResource, mailboxOf } from "../lib/subscription-watcher.js";
+import { authorize } from "../lib/permissions.js";
+import { baselineSubscription, isDriveResource, mailboxOf, parseResource, resourcePath } from "../lib/subscription-watcher.js";
 import { maxMinutesFor, removeSubscription, subscriptionStore, validateEndpoint, type Subscription } from "../lib/subscriptions.js";
 
 const TYPES = new Set(["created", "updated", "deleted"]);
+/** Höchstzahl gleichzeitig aktiver Abos je Benutzer bzw. Anwendung */
+export const MAX_SUBSCRIPTIONS = 100;
 
 function checkExpiry(v: unknown, resource: string) {
   const t = Date.parse(String(v));
@@ -55,11 +58,22 @@ export async function subscriptionRoutes(app: FastifyInstance) {
     const c = await authenticate(req);
     const b = (req.body ?? {}) as Record<string, unknown>;
     for (const k of ["changeType", "notificationUrl", "resource", "expirationDateTime"]) if (!b[k]) throw BadRequest("request.missing", { name: k });
+    // Zeichenketten erzwingen: ein Array ["users/x/messages"] würde von String() zur selben Ressource, an jeder Prüfung vorbei
+    for (const k of ["changeType", "notificationUrl", "resource"]) if (typeof b[k] !== "string") throw BadRequest("request.mustBeString", { name: k });
     const types = String(b.changeType).split(",").map((x) => x.trim());
     if (!types.every((t) => TYPES.has(t))) throw BadRequest("subs.changeType");
-    const resource = String(b.resource);
+    const resource = b.resource as string;
     // weitere E-Mail-Konten: kein Abgleich mit fremden Servern (IDLE je Konto) – noch nicht gebaut, siehe docs/LUECKEN.md
     if (/(^|\/)externalMailAccounts(\/|\(|$)/i.test(resource)) throw BadRequest("subs.externalNotSupported");
+    // Berechtigt wird genau die Ressource, die gespeichert und später abgeglichen wird – in der Zerlegung des Abgleichs
+    let parsed: ReturnType<typeof parseResource>;
+    try {
+      parsed = parseResource(resource);
+    } catch {
+      parsed = undefined; // kaputte %-Schreibweise
+    }
+    if (!parsed) throw BadRequest("request.invalidValue", { name: "resource" });
+    await authorize(c, "GET", resourcePath(parsed));
     if (isDriveResource(resource)) {
       // wie Graph: Laufwerke melden nur "updated" an der Wurzel (Einzelheiten über delta)
       if (types.join(",") !== "updated") throw BadRequest("subs.driveOnlyUpdated");
@@ -72,6 +86,10 @@ export async function subscriptionRoutes(app: FastifyInstance) {
     if (b.clientState && String(b.clientState).length > 128) throw BadRequest("subs.clientStateLength", { max: 128 });
     if (b.includeResourceData === true) throw BadRequest("subs.noResourceData");
     const expirationDateTime = checkExpiry(b.expirationDateTime, resource);
+    // Obergrenze je Benutzer bzw. Anwendung: jedes Abo kostet je Abgleich-Runde Verbindungen zu Mail/DAV/Dateien
+    const now = Date.now();
+    const active = (await subscriptionStore().list(c.id)).filter((x) => Date.parse(x.expirationDateTime) > now).length;
+    if (active >= MAX_SUBSCRIPTIONS) throw new GraphError(429, "TooManyRequests", "request.tooMany", { max: MAX_SUBSCRIPTIONS, name: "subscriptions" });
     if (!(await validateEndpoint(url))) throw BadRequest("subs.validationFailed", { name: "notificationUrl" });
     if (life && life !== url && !(await validateEndpoint(life))) throw BadRequest("subs.validationFailed", { name: "lifecycleNotificationUrl" });
     const s: Subscription = {

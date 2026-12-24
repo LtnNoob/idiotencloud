@@ -10,13 +10,14 @@
 //   nur ausgewählte Felder (angemeldet, Art, Abo, Konto) weitergehen; Abmelden über `claude auth logout`.
 // - Claude Code braucht für die Anmeldung ein Terminal: im Betrieb startet es im Pseudo-Terminal von util-linux `script`
 //   (Debian-Grundsystem, keine nativen Zusatzmodule); Tests (Attrappe) laufen ohne.
+// - Gestartet wird über einen Starter (assistant/starter.ts): im Betrieb im Läufer (eigener Container, eigener
+//   Betriebssystem-Benutzer je Person – die Anmeldung liegt dann gar nicht mehr im Container der Graph), sonst lokal.
 // Greppbar: "claude-abo anmeldung gestartet|abgeschlossen|fehlgeschlagen|abgebrochen", "claude-abo abgemeldet",
 // "claude-abo fehler".
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { BadRequest, GraphError } from "../errors.js";
 import { userDir } from "./dirs.js";
+import { LokalerStarter, type Prozess, type Starter } from "./starter.js";
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
@@ -27,6 +28,8 @@ export interface ClaudeAccountOptions {
   preArgs?: string[];
   /** Wurzel der Benutzerverzeichnisse (dieselbe wie die der Weiche) */
   dataDir: string;
+  /** wer startet (Betrieb: FernStarter zum Läufer); ohne Angabe lokal als Kindprozess */
+  starter?: Starter;
   /** Modelle (Aliase der CLI) für den Modellwähler */
   models?: string[];
   /** Pseudo-Terminal für die Anmeldung: "script" (util-linux, Betrieb) oder "none" (Tests) */
@@ -52,7 +55,7 @@ export interface ClaudeStatus {
 }
 
 interface PendingLogin {
-  proc: ChildProcess;
+  proc: Prozess;
   url: string;
   expires: number;
   timer: NodeJS.Timeout;
@@ -60,7 +63,7 @@ interface PendingLogin {
 
 const ANTHROPIC_HOST = /(^|\.)(claude\.ai|claude\.com|anthropic\.com)$/i;
 const CODE = /^[A-Za-z0-9._~#-]{8,2048}$/;
-const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
 const str = (v: unknown, max = 200) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
 
 /** Anmeldeadresse aus der Terminal-Ausgabe von Claude Code (nur Anthropic-Hosts; bevorzugt der Ablauf mit Code zum Einfügen). */
@@ -86,9 +89,11 @@ export class ClaudeAccount {
   private readonly log: Log;
   private readonly logins = new Map<string, PendingLogin>();
   private readonly cache = new Map<string, { at: number; st: ClaudeStatus }>();
+  private readonly starter: Starter;
 
   constructor(readonly o: ClaudeAccountOptions) {
     this.log = o.log ?? (() => undefined);
+    this.starter = o.starter ?? new LokalerStarter({ dataDir: o.dataDir, claude: { command: o.command, preArgs: o.preArgs, pty: o.pty, scriptBin: o.scriptBin }, passEnv: o.passEnv, claudeExtraEnv: o.extraEnv });
   }
 
   get models(): string[] {
@@ -100,26 +105,6 @@ export class ClaudeAccount {
     return join(userDir(this.o.dataDir, userId), "claude");
   }
 
-  /** Umgebung für Claude Code: neu aufgebaut, nichts aus der Graph (keine Geheimnisse, kein Token) */
-  env(userId: string): Record<string, string> {
-    const h = this.home(userId);
-    const env: Record<string, string> = {
-      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-      HOME: h,
-      XDG_CONFIG_HOME: join(h, ".config"),
-      XDG_DATA_HOME: join(h, ".local", "share"),
-      XDG_CACHE_HOME: join(h, ".cache"),
-      XDG_STATE_HOME: join(h, ".local", "state"),
-      LANG: "C.UTF-8",
-      TERM: "dumb",
-      DISABLE_AUTOUPDATER: "1",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      ...this.o.extraEnv,
-    };
-    for (const k of this.o.passEnv ?? []) if (process.env[k]) env[k] = process.env[k]!;
-    return env;
-  }
-
   /** nur für die Weiche: was der opencode-Anbieter an Umgebung weitergeben darf (CA, Proxy) */
   passedEnv(): Record<string, string> {
     const env: Record<string, string> = { ...this.o.extraEnv };
@@ -127,20 +112,13 @@ export class ClaudeAccount {
     return env;
   }
 
-  private async prepare(userId: string) {
-    const h = this.home(userId);
-    await mkdir(h, { recursive: true, mode: 0o700 });
-    await mkdir(join(userDir(this.o.dataDir, userId), "work"), { recursive: true, mode: 0o700 });
-    return h;
-  }
-
   /** kurzer Aufruf (status, logout): Ausgabe nur an den Aufrufer hier, nie ins Log */
-  private async quick(userId: string, args: string[], timeoutMs = 20_000): Promise<{ code: number | null; out: string }> {
-    const h = await this.prepare(userId);
+  private async quick(userId: string, vorgang: "status" | "logout", timeoutMs = 20_000): Promise<{ code: number | null; out: string }> {
+    let p: Prozess;
+    try { p = await this.starter.claude(userId, vorgang); } catch { return { code: null, out: "" }; }
     return new Promise((resolve) => {
       let out = "";
       let done = false;
-      const p = spawn(this.o.command, [...(this.o.preArgs ?? []), ...args], { cwd: h, env: this.env(userId), stdio: ["ignore", "pipe", "pipe"] });
       const end = (code: number | null) => { if (done) return; done = true; clearTimeout(t); resolve({ code, out }); };
       const t = setTimeout(() => { p.kill("SIGKILL"); end(null); }, timeoutMs);
       p.stdout!.on("data", (b: Buffer) => { if (out.length < 65_536) out += b.toString("utf8"); });
@@ -149,12 +127,11 @@ export class ClaudeAccount {
       p.once("close", (code) => end(code));
     });
   }
-
   /** Angemeldet? Aus `claude auth status --json`, nur ausgewählte Felder; kurz zwischengespeichert. */
   async status(userId: string, fresh = false): Promise<ClaudeStatus> {
     const c = this.cache.get(userId);
     if (!fresh && c && Date.now() - c.at < 30_000) return c.st;
-    const r = await this.quick(userId, ["auth", "status", "--json"]);
+    const r = await this.quick(userId, "status");
     let st: ClaudeStatus = { loggedIn: false };
     const i = r.out.indexOf("{");
     try {
@@ -172,20 +149,16 @@ export class ClaudeAccount {
     return st;
   }
 
-  private loginCommand(): [string, string[]] {
-    const args = [...(this.o.preArgs ?? []), "auth", "login", "--claudeai"];
-    if ((this.o.pty ?? "script") === "none") return [this.o.command, args];
-    // Pseudo-Terminal mit breiter Zeile, damit die lange Adresse nicht umbricht
-    const cmd = `stty cols 4000 rows 40 2>/dev/null; exec ${[this.o.command, ...args].map(q).join(" ")}`;
-    return [this.o.scriptBin ?? "script", ["-q", "-e", "-f", "-c", cmd, "/dev/null"]];
-  }
-
   /** Anmeldung beginnen: liefert die Adresse von Anthropics Anmeldeseite. */
   async startLogin(userId: string): Promise<{ url: string; expiresDateTime: string }> {
     await this.cancelLogin(userId, "neu begonnen");
-    const h = await this.prepare(userId);
-    const [cmd, args] = this.loginCommand();
-    const proc = spawn(cmd, args, { cwd: h, env: { ...this.env(userId), TERM: "xterm-256color", COLUMNS: "4000" }, stdio: ["pipe", "pipe", "pipe"] });
+    let proc: Prozess;
+    try {
+      proc = await this.starter.claude(userId, "login");
+    } catch (e) {
+      this.log("claude-abo anmeldung fehlgeschlagen", { benutzer: userId, grund: `Start: ${(e as Error).message}` });
+      throw new GraphError(502, "serviceNotAvailable", "copilot.claudeLoginUnavailable");
+    }
     proc.stdin!.on("error", () => undefined);
     let out = "";
     let url: string;
@@ -271,7 +244,7 @@ export class ClaudeAccount {
   /** Abmelden über Claude Code selbst */
   async logout(userId: string): Promise<ClaudeStatus> {
     await this.cancelLogin(userId, "abmelden");
-    await this.quick(userId, ["auth", "logout"]);
+    await this.quick(userId, "logout");
     const st = await this.status(userId, true);
     if (st.loggedIn) this.log("claude-abo fehler", { benutzer: userId, grund: "nach dem Abmelden noch angemeldet" });
     else this.log("claude-abo abgemeldet", { benutzer: userId });

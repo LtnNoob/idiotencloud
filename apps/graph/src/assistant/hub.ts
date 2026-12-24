@@ -1,6 +1,9 @@
 // Die opencode-Weiche: je Benutzer ein eigener opencode-Prozess (opencode serve), bei Bedarf gestartet, bei Leerlauf
 // beendet – abgeschottet durch eigenes Verzeichnis (Verlauf, Arbeitsverzeichnis), eigenes Zufallspasswort, eigene
 // Konfiguration mit seinen Schlüsseln und einen MCP-Zugang, der an seine Anmeldung gebunden ist.
+// - Gestartet wird über einen Starter (assistant/starter.ts): im Betrieb der Läufer in einem eigenen Container ohne die
+//   Geheimnisse der Graph, je Person unter eigenem Betriebssystem-Benutzer (ASSISTANT_RUNNER_URL, assistant/laeufer.ts);
+//   ohne die Variable lokal als Kindprozess (Entwicklung, Attrappen-Tests).
 // - opencode lauscht nur auf 127.0.0.1 an einem freien Port; von außen erreichbar ist allein die Graph (assistant/routes.ts).
 // - Der Prozess bekommt eine leere Umgebung (keine Geheimnisse der Graph), nur PATH, eigene HOME/XDG-Pfade und die
 //   opencode-Einstellungen; Konfiguration als OPENCODE_CONFIG_CONTENT (nichts davon liegt als Datei auf der Platte).
@@ -11,10 +14,8 @@
 //   Freigabe-Werkzeug der Graph (mcp/approval.ts); die Weiche stellt die Frage als "permission.asked" in die laufende
 //   Unterhaltung und nimmt die Antwort der Oberfläche entgegen (answerApproval).
 // Greppbar: "assistent gestartet|beendet|fehler|gebunden", "claude-abo freigabe angefragt|beantwortet".
-import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { GraphError } from "../errors.js";
 import { setApprovalHandler } from "../mcp/approval.js";
@@ -24,12 +25,15 @@ import type { ClaudeAccount } from "./claude-account.js";
 import { buildConfig, mcpToolName, type ClaudeConfig, type UserInfo } from "./config.js";
 import { userDir } from "./dirs.js";
 import type { AssistantKeys } from "./keys.js";
+import { LokalerStarter, type OpencodeLauf, type Prozess, type Starter } from "./starter.js";
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
 export interface HubOptions {
   /** opencode-Programm (Betrieb: ASSISTANT_OPENCODE_BIN) */
   command: string;
+  /** wer startet (Betrieb: FernStarter zum Läufer); ohne Angabe lokal als Kindprozess mit command/preArgs/dataDir */
+  starter?: Starter;
   /** Argumente vor "serve …" (Tests: Skript der Attrappe) */
   preArgs?: string[];
   /** Wurzel der Benutzerverzeichnisse (Verlauf bleibt über Neustarts) */
@@ -52,7 +56,16 @@ export interface HubOptions {
   claudeModule?: string;
   /** Wartezeit auf eine Freigabe, danach abgelehnt */
   approvalTimeoutMs?: number;
+  /** gleichzeitig laufende Antworten je Person (Standard ASSISTANT_MAX_TURNS_PER_USER bzw. 3) */
+  maxTurnsPerUser?: number;
+  /** gleichzeitig laufende Antworten insgesamt (Standard ASSISTANT_MAX_TURNS bzw. 12) */
+  maxTurns?: number;
 }
+
+const envZahl = (name: string, fallback: number) => {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+};
 
 interface PendingApproval {
   userId: string;
@@ -88,11 +101,12 @@ class Instance {
   constructor(
     readonly userId: string,
     public sid: string,
-    readonly proc: ChildProcess,
+    readonly proc: Prozess,
     readonly grant: string,
-    password: string,
+    lauf: OpencodeLauf,
   ) {
-    this.auth = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+    this.base = lauf.base;
+    this.auth = lauf.auth;
     this.events.setMaxListeners(200);
   }
 
@@ -162,9 +176,17 @@ export class AssistantHub {
   private readonly timer: NodeJS.Timeout;
   private readonly unhook: () => void;
   private readonly approvals = new Map<string, PendingApproval>();
+  private readonly turns = new Map<string, number>();
+  private turnsTotal = 0;
+  private readonly maxTurnsPerUser: number;
+  private readonly maxTurns: number;
+  private readonly starter: Starter;
 
   constructor(private readonly o: HubOptions) {
     this.log = o.log ?? (() => undefined);
+    this.starter = o.starter ?? new LokalerStarter({ dataDir: o.dataDir, opencode: { command: o.command, preArgs: o.preArgs }, passEnv: o.passEnv, extraEnv: o.extraEnv, startTimeoutMs: o.startTimeoutMs });
+    this.maxTurnsPerUser = o.maxTurnsPerUser ?? envZahl("ASSISTANT_MAX_TURNS_PER_USER", 3);
+    this.maxTurns = o.maxTurns ?? envZahl("ASSISTANT_MAX_TURNS", 12);
     this.idleMs = o.idleMs ?? 900_000;
     this.max = o.maxProcesses ?? 20;
     this.timer = setInterval(() => void this.sweep(), o.sweepMs ?? 30_000);
@@ -173,7 +195,11 @@ export class AssistantHub {
     // Ende der gebundenen Sitzung (Abmelden, Back-Channel-Logout, verworfen) beendet den Prozess sofort
     this.unhook = onUserSessionEnded(async (userId, sid, anlass) => {
       const i = this.inst.get(userId);
-      if (i && i.sid === sid) await this.stop(userId, `abgemeldet (${anlass})`);
+      if (i && i.sid === sid) {
+        await this.stop(userId, `abgemeldet (${anlass})`);
+        // nichts der Person läuft weiter (im Läufer: jeder Prozess ihrer uid, auch eine angefangene Claude-Anmeldung)
+        await this.starter.beenden(userId).catch(() => undefined);
+      }
     });
   }
 
@@ -184,6 +210,35 @@ export class AssistantHub {
   /** "Claude (eigenes Abo)" auf diesem Server eingerichtet? */
   get claude(): ClaudeAccount | undefined {
     return this.o.claude;
+  }
+
+  // ---------------------------------------------------------------- Grenze für gleichzeitige Antworten
+  /**
+   * Eine Antwort (chat/chatOverStream) belegt einen Platz, bis sie fertig ist. Jede Antwort kann bis zu 20 Minuten laufen
+   * und startet beim Claude-Abo einen eigenen `claude`-Prozess: ohne Grenze liesse sich der Container mit beliebig vielen
+   * davon füllen. 429 bei Überschreitung; liefert die Freigabe des Platzes (mehrfaches Rufen schadet nicht).
+   */
+  beginTurn(userId: string): () => void {
+    const n = this.turns.get(userId) ?? 0;
+    if (n >= this.maxTurnsPerUser) {
+      this.log("assistent abgelehnt", { benutzer: userId, grund: "zu viele antworten der person", max: this.maxTurnsPerUser });
+      throw new GraphError(429, "TooManyRequests", "copilot.tooManyTurns", { max: this.maxTurnsPerUser });
+    }
+    if (this.turnsTotal >= this.maxTurns) {
+      this.log("assistent abgelehnt", { benutzer: userId, grund: "zu viele antworten insgesamt", max: this.maxTurns });
+      throw new GraphError(429, "TooManyRequests", "copilot.capacity");
+    }
+    this.turns.set(userId, n + 1);
+    this.turnsTotal++;
+    let frei = false;
+    return () => {
+      if (frei) return;
+      frei = true;
+      this.turnsTotal = Math.max(0, this.turnsTotal - 1);
+      const m = (this.turns.get(userId) ?? 1) - 1;
+      if (m > 0) this.turns.set(userId, m);
+      else this.turns.delete(userId);
+    };
   }
 
   // ---------------------------------------------------------------- Freigaben für Claude Code
@@ -278,64 +333,23 @@ export class AssistantHub {
 
   private async start(c: Caller4Hub): Promise<Instance> {
     await this.makeRoom();
-    const dir = userDir(this.o.dataDir, c.id);
-    const home = join(dir, "home");
-    const work = join(dir, "work");
-    await mkdir(home, { recursive: true, mode: 0o700 });
-    await mkdir(work, { recursive: true, mode: 0o700 });
     const [providers, settings, claude] = await Promise.all([this.o.keys.secrets(c.id), this.o.keys.settings(c.id), this.claudeConfig(c.id)]);
     const grant = await issueGrant(c.id, c.sid);
     const user: UserInfo = { name: c.name, email: c.email, language: c.language };
     const cfg = buildConfig({ providers, settings, mcpUrl: this.o.mcpUrl, grant, user, claude });
-    const password = randomBytes(24).toString("base64url");
-    const env: Record<string, string> = {
-      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-      HOME: home,
-      XDG_CONFIG_HOME: join(home, ".config"),
-      XDG_DATA_HOME: join(home, ".local", "share"),
-      XDG_CACHE_HOME: join(home, ".cache"),
-      XDG_STATE_HOME: join(home, ".local", "state"),
-      LANG: "C.UTF-8",
-      OPENCODE_SERVER_PASSWORD: password,
-      OPENCODE_CONFIG_CONTENT: JSON.stringify(cfg),
-      OPENCODE_DISABLE_AUTOUPDATE: "1",
-      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-      OPENCODE_DISABLE_CLAUDE_CODE: "1",
-      OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
-      OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
-      OPENCODE_DISABLE_EMBEDDED_WEB_UI: "1",
-      OPENCODE_DISABLE_TERMINAL_TITLE: "1",
-      ...this.o.extraEnv,
-    };
-    for (const k of this.o.passEnv ?? []) if (process.env[k]) env[k] = process.env[k]!;
-    const args = [...(this.o.preArgs ?? []), "serve", "--port", "0", "--hostname", "127.0.0.1", "--pure"];
-    const proc = spawn(this.o.command, args, { cwd: work, env, stdio: ["ignore", "pipe", "pipe"] });
-    const i = new Instance(c.id, c.sid, proc, grant, password);
     const t0 = Date.now();
+    let lauf: OpencodeLauf;
     try {
-      i.base = await new Promise<string>((resolve, reject) => {
-        let out = "";
-        const timer = setTimeout(() => reject(new Error("Zeitüberschreitung beim Start")), this.o.startTimeoutMs ?? 30_000);
-        const onData = (b: Buffer) => {
-          out = (out + b.toString("utf8")).slice(-4000);
-          const m = /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(out);
-          if (m) { clearTimeout(timer); resolve(m[1]); }
-        };
-        proc.stdout!.on("data", onData);
-        proc.stderr!.on("data", onData);
-        proc.once("error", (e) => { clearTimeout(timer); reject(e); });
-        proc.once("exit", (code) => { clearTimeout(timer); reject(new Error(`beendet beim Start (Code ${code})`)); });
-      });
+      // Verzeichnisse, Befehlszeile, Umgebung und Passwort bildet der Starter (starter.ts); zurück kommt er erst, wenn
+      // opencode lauscht
+      lauf = await this.starter.opencode(c.id, cfg);
     } catch (e) {
-      proc.kill("SIGKILL");
       await revokeGrant(grant, "start fehlgeschlagen");
       this.log("assistent fehler", { benutzer: c.id, grund: `Start: ${(e as Error).message}` });
       throw new GraphError(503, "serviceNotAvailable", "copilot.startFailed");
     }
-    // Ausgaben nicht weiter puffern (opencode protokolliert in sein eigenes Verzeichnis)
-    proc.stdout!.removeAllListeners("data").resume();
-    proc.stderr!.removeAllListeners("data").resume();
-    proc.removeAllListeners("exit");
+    const proc = lauf.proc;
+    const i = new Instance(c.id, c.sid, proc, grant, lauf);
     proc.once("exit", (code, signal) => {
       if (this.inst.get(c.id) === i) {
         this.inst.delete(c.id);
@@ -384,7 +398,10 @@ export class AssistantHub {
     for (const i of [...this.inst.values()]) {
       try {
         if (i.busy === 0 && Date.now() - i.lastUsed > this.idleMs) await this.stop(i.userId, "leerlauf");
-        else if (!(await userSessions().alive(i.userId, i.sid))) await this.stop(i.userId, "sitzung abgelaufen");
+        else if (!(await userSessions().alive(i.userId, i.sid))) {
+          await this.stop(i.userId, "sitzung abgelaufen");
+          await this.starter.beenden(i.userId).catch(() => undefined);
+        }
       } catch (e) {
         this.log("assistent fehler", { benutzer: i.userId, grund: `Runde: ${(e as Error).message}` });
       }

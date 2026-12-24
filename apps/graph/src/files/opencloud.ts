@@ -1,6 +1,7 @@
 // Adapter zu OpenCloud: LibreGraph (/graph/v1.0, /graph/v1beta1), WebDAV (/remote.php/dav/…) und TUS.
 // Jeder Aufruf läuft mit dem Token des Aufrufers; HTTP geht ausschliesslich über runtime.http (injizierbar).
 import type { OpenCloudAccess } from "../lib/services.js";
+import { BadRequest } from "../errors.js";
 import { http, upstreamError } from "./runtime.js";
 
 export interface DavEntry {
@@ -25,10 +26,18 @@ export interface DavEntry {
 }
 
 export const DAV_SPACES = "/remote.php/dav/spaces";
+/** WebDAV-Bäume, die diese Anbindung anspricht: Spaces (samt Papierkorb) und Versionen */
+const DAV_TREES = [`${DAV_SPACES}/`, "/remote.php/dav/meta/"];
 const TOO_EARLY_RETRIES = 8;
 
-/** Segment eines Pfades kodieren; "$" und "!" (OpenCloud-IDs) bleiben lesbar. */
+/**
+ * Segment eines Pfades kodieren; "$" und "!" (OpenCloud-IDs) bleiben lesbar.
+ * "." und ".." (auch hinter einem Backslash) sind als Segment verboten: encodeURIComponent lässt sie stehen und
+ * fetch löst sie auf – "root:/../../../graph/v1.0/users" verliesse sonst den Space und erreichte beliebige Pfade
+ * des OpenCloud-Hosts mit dem Token des Aufrufers.
+ */
 export function encSeg(s: string) {
+  if (s.split(/[\\/]/).some((p) => p === "." || p === "..")) throw BadRequest("request.invalidValue", { name: "path" });
   return encodeURIComponent(s).replace(/%24/g, "$");
 }
 export function encPath(rel: string) {
@@ -124,6 +133,23 @@ export class OpenCloud {
     return this.access.baseUrl.replace(/\/$/, "") + path;
   }
 
+  /**
+   * Zweite Schranke hinter encSeg: die fertige Adresse (so normalisiert, wie fetch sie verwendet) muss auf dem
+   * OpenCloud-Host unter einem der erwarteten Bäume liegen – sonst geht das Token des Aufrufers nicht mit.
+   */
+  private checked(target: string, trees: string[]): string {
+    const base = new URL(this.access.baseUrl.replace(/\/$/, "") + "/");
+    let u: URL;
+    try {
+      u = new URL(target);
+    } catch {
+      throw BadRequest("request.invalidValue", { name: "path" });
+    }
+    const root = base.pathname.replace(/\/$/, "");
+    if (u.origin !== base.origin || !trees.some((t) => u.pathname.startsWith(root + t))) throw BadRequest("request.invalidValue", { name: "path" });
+    return target;
+  }
+
   private headers(extra?: Record<string, string>) {
     const a = this.access;
     const authorization = a.basicUser ? `Basic ${Buffer.from(`${a.basicUser}:${a.token}`).toString("base64")}` : `Bearer ${a.token}`;
@@ -132,8 +158,9 @@ export class OpenCloud {
 
   /** LibreGraph-Aufruf; liefert JSON (oder undefined bei 204). */
   async graph<T = Record<string, unknown>>(method: string, path: string, body?: unknown, version: "v1.0" | "v1beta1" = "v1.0"): Promise<T> {
-    const res = await http(this.url(`/graph/${version}${path}`), {
+    const res = await http(this.checked(this.url(`/graph/${version}${path}`), [`/graph/${version}/`]), {
       method,
+      redirect: "manual", // Umleitungen nie mit Zugangsdaten folgen
       headers: this.headers(body !== undefined ? { "content-type": "application/json" } : { accept: "application/json" }),
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -149,13 +176,13 @@ export class OpenCloud {
    * dem Upload). Graph-Clients kennen 425 nicht, daher hier kurz abwarten und wiederholen (bis ca. 20 s).
    */
   async dav(method: string, path: string, opts: DavOptions = {}): Promise<Response> {
-    const target = /^https?:/.test(path) ? path : this.url(path);
-    let res = await http(target, { method, headers: this.headers(opts.headers), body: opts.body });
+    const target = this.checked(/^https?:/.test(path) ? path : this.url(path), DAV_TREES);
+    let res = await http(target, { method, headers: this.headers(opts.headers), body: opts.body, redirect: "manual" });
     const replayable = opts.body === undefined || typeof opts.body === "string" || Buffer.isBuffer(opts.body);
     for (let i = 0; res.status === 425 && replayable && i < TOO_EARLY_RETRIES; i++) {
       await res.body?.cancel().catch(() => {});
       await new Promise((r) => setTimeout(r, Math.min(500 * 2 ** i, 4000)));
-      res = await http(target, { method, headers: this.headers(opts.headers), body: opts.body });
+      res = await http(target, { method, headers: this.headers(opts.headers), body: opts.body, redirect: "manual" });
     }
     if (!res.ok && !(opts.allow ?? []).includes(res.status)) throw await upstreamError("OpenCloud", res);
     return res;

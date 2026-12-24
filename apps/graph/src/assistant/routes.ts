@@ -21,10 +21,13 @@
 //   DELETE /v1.0/copilot/providers/claude-subscription/login           angefangene Anmeldung verwerfen
 //   DELETE /v1.0/copilot/providers/claude-subscription                 abmelden (claude auth logout)
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { authenticate, type Caller } from "../auth.js";
+import { authenticate, requireTrustedClient, type Caller } from "../auth.js";
 import { config } from "../config.js";
 import { BadRequest, GraphError, NotFound, spracheDerAnfrage } from "../errors.js";
 import { touchUserActivity } from "../lib/sessions.js";
+import { grantAccessToken } from "../mcp/grants.js";
+import { grantTicket } from "../mcp/pending.js";
+import { approvalDetails } from "../mcp/tools.js";
 import type { ClaudeStatus } from "./claude-account.js";
 import { MCP_NAME } from "./config.js";
 import { assistantHub, type Caller4Hub, type Instance, type OcEvent } from "./hub.js";
@@ -35,7 +38,8 @@ const CLAUDE_ID = "claude-subscription";
 const TAG = "Assistant";
 const SES = /^ses[A-Za-z0-9_-]{1,120}$/;
 const PER = /^per[A-Za-z0-9_-]{1,120}$/;
-const MODEL = /^[a-z0-9][a-z0-9._-]{0,80}\/[\w.:/@+-]{1,200}$/i;
+// Die Modell-Kennung beginnt nie mit "-" (sie geht beim Claude-Abo als Wert von --model an `claude`) und nie mit "/"
+const MODEL = /^[a-z0-9][a-z0-9._-]{0,80}\/[\w.:@+][\w.:/@+-]{0,199}$/i;
 const STREAM_MAX_MS = 20 * 60_000;
 
 const iso = (ms: unknown) => (typeof ms === "number" && ms > 0 ? new Date(ms).toISOString() : null);
@@ -43,6 +47,9 @@ const iso = (ms: unknown) => (typeof ms === "number" && ms > 0 ? new Date(ms).to
 async function hubCaller(req: FastifyRequest): Promise<{ caller: Caller; hc: Caller4Hub }> {
   const caller = await authenticate(req);
   if (caller.app) throw new GraphError(403, "ErrorAccessDenied", "auth.delegatedOnly");
+  // Der Assistent gehört zur Oberfläche: Anbieter-Schlüssel, eigene Modell-Endpunkte (lesen alle Prompts mit), Claude-Abo
+  // und Unterhaltungen sind mit dem Token eines angebundenen MCP-Clients (Connector) nicht erreichbar.
+  requireTrustedClient(caller);
   const sid = typeof caller.claims.sid === "string" && caller.claims.sid ? caller.claims.sid : undefined;
   if (!sid) throw new GraphError(403, "accessDenied", "copilot.notSignedIn");
   const language = spracheDerAnfrage(req);
@@ -150,8 +157,28 @@ function promptBody(b: Record<string, unknown>) {
   return out;
 }
 
-/** Ereignisse einer Unterhaltung als SSE an den Aufrufer, bis opencode sie als erledigt meldet. */
-function streamTurn(req: FastifyRequest, reply: FastifyReply, i: Instance, id: string, prompt: Record<string, unknown>) {
+/** Angaben zu einer Freigabe-Frage nachladen (mcp/tools.ts approvalDetails); undefined = nicht ermittelbar */
+type Details = (tool: string, input: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
+
+/**
+ * Offene Freigabe-Fragen von opencode je Prozess: Werkzeug und genau die Argumente, die der Person gezeigt wurden. Sagt
+ * sie "einmal", stellt die Graph dafür einen Schein aus (mcp/pending.ts); /mcp sendet nur mit ihm. Ein übernommener
+ * opencode-Prozess kann damit nichts senden, was die Person nicht in dieser Form gesehen und erlaubt hat.
+ */
+const gefragt = new WeakMap<Instance, Map<string, { tool: string; args: Record<string, unknown> }>>();
+function merken(i: Instance, pid: unknown, tool: string, args: Record<string, unknown>) {
+  if (typeof pid !== "string") return;
+  let m = gefragt.get(i);
+  if (!m) gefragt.set(i, (m = new Map()));
+  if (m.size >= 200) m.delete(m.keys().next().value as string);
+  m.set(pid, { tool, args });
+}
+
+/**
+ * Ereignisse einer Unterhaltung als SSE an den Aufrufer, bis opencode sie als erledigt meldet.
+ * release gibt den Platz der Antwort frei (hub.beginTurn), details lädt nach, was eine Freigabe-Frage zeigen muss.
+ */
+function streamTurn(req: FastifyRequest, reply: FastifyReply, i: Instance, id: string, prompt: Record<string, unknown>, release: () => void, details: Details, language: string) {
   reply.hijack();
   const raw = reply.raw;
   raw.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no", "request-id": req.id, connection: "keep-alive" });
@@ -162,6 +189,10 @@ function streamTurn(req: FastifyRequest, reply: FastifyReply, i: Instance, id: s
   const kinds = new Map<string, string>();
   let busySeen = false;
   let finished = false;
+  /** letzte Eingabe je Werkzeug in dieser Antwort (für Freigabe-Fragen, die selbst keine Eingabe tragen) */
+  const toolInputs = new Map<string, Record<string, unknown>>();
+  /** Eingabe je Werkzeug-Aufruf (callID), falls die Frage den Aufruf nennt */
+  const callInputs = new Map<string, Record<string, unknown>>();
   i.busy++;
 
   const emitPart = (ev: OcEvent) => {
@@ -181,7 +212,9 @@ function streamTurn(req: FastifyRequest, reply: FastifyReply, i: Instance, id: s
     i.busy = Math.max(0, i.busy - 1);
     i.lastUsed = Date.now();
     i.events.off("event", onEvent);
+    i.proc.off("exit", onExit);
     clearTimeout(timer);
+    release();
     send(reason === "done" ? "done" : "error", extra);
     if (open) raw.end();
     open = false;
@@ -203,15 +236,30 @@ function streamTurn(req: FastifyRequest, reply: FastifyReply, i: Instance, id: s
       }
       case "message.part.updated":
       case "message.part.delta": {
+        if (p.part?.type === "tool" && typeof p.part.tool === "string" && p.part.state?.input && typeof p.part.state.input === "object") {
+          toolInputs.set(toolName(p.part.tool), p.part.state.input as Record<string, unknown>);
+          if (typeof p.part.callID === "string") callInputs.set(p.part.callID, p.part.state.input as Record<string, unknown>);
+        }
         const mid = p.part?.messageID ?? p.messageID;
         const role = roles.get(mid);
         if (role === "assistant") emitPart(ev);
         else if (role === undefined) pending.set(mid, [...(pending.get(mid) ?? []), ev].slice(-500));
         return;
       }
-      case "permission.asked":
-        send("permission", { id: p.id, tool: toolName(String(p.permission ?? "")), patterns: p.patterns ?? [], input: p.metadata ?? {} });
+      case "permission.asked": {
+        const tool = toolName(String(p.permission ?? ""));
+        const meta = (p.metadata && typeof p.metadata === "object" ? p.metadata : {}) as Record<string, unknown>;
+        const ask = (input: Record<string, unknown>) => send("permission", { id: p.id, tool, patterns: p.patterns ?? [], input });
+        // Argumente des Aufrufs: aus dem Werkzeug-Teil davor (opencode fragt bei MCP-Werkzeugen ohne eigene Angaben)
+        const args = (typeof p.tool?.callID === "string" ? callInputs.get(p.tool.callID) : undefined) ?? toolInputs.get(tool) ?? meta;
+        merken(i, p.id, tool, args);
+        if (tool !== "send_draft" || Array.isArray(meta.to)) { ask(Object.keys(meta).length ? meta : args); return; } // mit Empfängern: schon nachgeladen (Freigabe der Graph für Claude Code)
+        // send_draft nennt nur eine Kennung: zeigen, an wen der Entwurf geht und was drinsteht
+        const known = typeof meta.id === "string" ? meta : { ...meta, ...(toolInputs.get(tool) ?? {}) };
+        const unloaded = { ...known, note: language.startsWith("de") ? "Der Entwurf ließ sich nicht laden – Empfänger und Inhalt sind unbekannt." : "The draft could not be loaded – recipients and content are unknown." };
+        void details(tool, known).then((x) => ask(x ?? unloaded), () => ask(unloaded));
         return;
+      }
       case "permission.replied":
         send("permissionReplied", { id: p.requestID ?? p.permissionID ?? p.id, reply: p.reply ?? p.response });
         return;
@@ -229,6 +277,9 @@ function streamTurn(req: FastifyRequest, reply: FastifyReply, i: Instance, id: s
     }
   };
   const timer = setTimeout(() => finish("timeout", { message: "timeout" }), STREAM_MAX_MS);
+  // Prozess weg (abgemeldet, Einstellungen geändert, abgestürzt): die Antwort endet, der Platz wird frei
+  const onExit = () => finish("error", { message: "stopped" });
+  i.proc.once("exit", onExit);
   i.events.on("event", onEvent);
   // Abbruch durch den Aufrufer: die Antwort läuft weiter und landet im Verlauf
   raw.on("close", () => { open = false; });
@@ -429,11 +480,13 @@ export async function copilotRoutes(app: FastifyInstance) {
     const prompt = promptBody(body(req));
     await guardImpersonation(caller, hc.id);
     const i = await hub().ensure(hc);
+    const release = hub().beginTurn(hc.id);
     i.busy++;
     try {
       const m = await oc<OcMessage>(await i.call("POST", `/session/${id}/message`, prompt, STREAM_MAX_MS));
       return message(m);
     } finally {
+      release();
       i.busy = Math.max(0, i.busy - 1);
       i.lastUsed = Date.now();
     }
@@ -447,7 +500,9 @@ export async function copilotRoutes(app: FastifyInstance) {
     const i = await hub().ensure(hc);
     await oc(await i.call("GET", `/session/${id}`));
     await touchUserActivity(caller);
-    streamTurn(req, reply, i, id, prompt);
+    const release = hub().beginTurn(hc.id);
+    const ctx = { token: () => grantAccessToken({ userId: hc.id, sid: hc.sid }), language: hc.language };
+    streamTurn(req, reply, i, id, prompt, release, (tool, input) => approvalDetails(ctx, tool, input), hc.language);
     return reply;
   });
 
@@ -466,10 +521,16 @@ export async function copilotRoutes(app: FastifyInstance) {
     if (!PER.test(req.params.pid)) throw NotFound("copilot.permissionNotFound");
     const b = body(req);
     if (b.reply !== "once" && b.reply !== "always" && b.reply !== "reject") throw BadRequest("request.missingOrInvalid", { name: "reply" });
-    // Freigabe für Claude Code liegt in der Graph selbst (nur Anfragen der eigenen Person); "always" gilt dort als einmal
-    if (hub().answerApproval(hc.id, req.params.pid, b.reply)) return reply.code(204).send();
+    // "Immer erlauben" gibt es beim Senden nicht: jede Mail und jede Einladung wird einzeln bestätigt. Sonst verschickte
+    // nach einem "immer" eine in einer Mail versteckte Anweisung Mails ohne Rückfrage. Gilt für beide Wege (Freigabe der
+    // Graph für Claude Code und opencodes eigene Freigabe).
+    const answer = b.reply === "always" ? "once" : b.reply;
+    if (hub().answerApproval(hc.id, req.params.pid, answer)) return reply.code(204).send();
     const i = await hub().ensure(hc);
-    await oc(await i.call("POST", `/permission/${req.params.pid}/reply`, { reply: b.reply }), "copilot.permissionNotFound");
+    const g = gefragt.get(i)?.get(req.params.pid);
+    gefragt.get(i)?.delete(req.params.pid);
+    if (g && answer === "once") grantTicket(hc.id, "", g.tool, g.args);
+    await oc(await i.call("POST", `/permission/${req.params.pid}/reply`, { reply: answer }), "copilot.permissionNotFound");
     return reply.code(204).send();
   });
 }

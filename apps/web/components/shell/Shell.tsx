@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { APPS, ICONS, RAIL, app, appForPath, railFor, visibleFor, type AppId } from "@/lib/apps";
+import { ApprovalsButton } from "@/components/freigaben/FreigabenView";
 import { PathIcon } from "@/components/ui/basics";
 import { AccountMenu } from "./AccountMenu";
 import { Launcher } from "./Launcher";
@@ -56,6 +57,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <button type="button" className="ic-barbtn ic-mobile-only" aria-label={t("shell.searchLabel")} aria-expanded={mobileSearch} onClick={() => setMobileSearch((v) => !v)}><Search /></button>
           )}
           <OpenCodeButton current={current} />
+          <ApprovalsButton />
           {current === "home" && (
             <Link href="/settings" className="ic-barbtn ic-hide-sm" aria-label={t("shell.settings")}><Settings /></Link>
           )}

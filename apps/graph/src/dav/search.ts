@@ -9,6 +9,7 @@ import { isEventCollection } from "./backend.js";
 import { graphContact, parseCard, type GraphContact } from "./contact.js";
 import { davBackendFor } from "./context.js";
 import { masterEvent, parseCal, type GraphEvent } from "./event.js";
+import { stripHtmlTags } from "./html.js";
 import { collectionId } from "./ids.js";
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -123,7 +124,7 @@ export const eventSearch: SearchProvider = {
           location: { text: e.location.displayName, weight: 2 },
           organizer: { text: `${e.organizer.emailAddress.name} ${e.organizer.emailAddress.address}`, weight: 1.5 },
           attendees: { text: e.attendees.map((a) => `${a.emailAddress.name} ${a.emailAddress.address}`).join(" "), weight: 1.5 },
-          body: { text: e.body.content.replace(/<[^>]+>/g, " "), weight: 1 },
+          body: { text: stripHtmlTags(e.body.content, " "), weight: 1 },
           categories: { text: e.categories.join(" "), weight: 1 },
         };
         const s = score(fields, q);
@@ -137,7 +138,7 @@ export const eventSearch: SearchProvider = {
         };
         hits.push({
           hitId: e.id,
-          summary: snippet(s.hit?.field === "body" ? e.body.content.replace(/<[^>]+>/g, " ") : `${e.subject} ${e.location.displayName} ${e.bodyPreview}`, terms),
+          summary: snippet(s.hit?.field === "body" ? stripHtmlTags(e.body.content, " ") : `${e.subject} ${e.location.displayName} ${e.bodyPreview}`, terms),
           resource: pickFields(resource, opts.fields) as SearchHit["resource"],
           score: s.score,
           sort: e.start.dateTime,

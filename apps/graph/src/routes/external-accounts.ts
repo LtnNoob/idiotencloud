@@ -3,7 +3,7 @@
 // Die Mail-Routen des Kontos selbst (Ordner, Nachrichten, Senden …) liegen in routes/mail.ts unter demselben Präfix.
 // Nur delegiert: Anwendungen bekommen 403 (lib/permissions.ts), jeder sieht nur seine eigenen Konten.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { Caller } from "../auth.js";
+import { requireTrustedClient, type Caller } from "../auth.js";
 import { config } from "../config.js";
 import { BadRequest, GraphError, spracheDerAnfrage } from "../errors.js";
 import { text, type Schluessel } from "../i18n/index.js";
@@ -30,6 +30,13 @@ const bodyOf = (req: FastifyRequest): Body => {
 async function delegated(req: FastifyRequest): Promise<Caller> {
   const c = await mailHooks().auth(req);
   ownerOnly(c);
+  return c;
+}
+
+/** Wie delegated, dazu nur mit einem Token aus einem vertrauten Client (auth.ts): Zugangsdaten hinterlegen, Verbindungen auslösen. */
+async function trusted(req: FastifyRequest): Promise<Caller> {
+  const c = await delegated(req);
+  requireTrustedClient(c);
   return c;
 }
 
@@ -163,13 +170,13 @@ export async function externalAccountRoutes(app: FastifyInstance) {
   });
 
   app.get(`${BASE}/discover`, { schema: { summary: "Suggest server settings for an external mail address", tags, security } }, async (req) => {
-    await delegated(req);
+    await trusted(req);
     const email = checkEmail((req.query as Record<string, unknown>).emailAddress);
     return discoveryOut(await discover(email), lang(req));
   });
 
   app.post(BASE, { schema: { summary: "Add an external mail account (connection is tested first)", tags, security } }, async (req, reply: FastifyReply) => {
-    const c = await delegated(req);
+    const c = await trusted(req);
     const a = await createAccount(c.id, await createInput(bodyOf(req)));
     reply.status(201);
     return { "@odata.context": ctx("/$entity"), ...accountOut(a, lang(req)) };
@@ -181,19 +188,19 @@ export async function externalAccountRoutes(app: FastifyInstance) {
   });
 
   app.patch(`${BASE}/:accountId`, { schema: { summary: "Update an external mail account (new server or password is tested first)", tags, security } }, async (req) => {
-    const c = await delegated(req);
+    const c = await trusted(req);
     const a = await updateAccount(c.id, id(req), patchInput(bodyOf(req)));
     return { "@odata.context": ctx("/$entity"), ...accountOut(a, lang(req)) };
   });
 
   app.delete(`${BASE}/:accountId`, { schema: { summary: "Remove an external mail account and its stored password", tags, security } }, async (req, reply) => {
-    const c = await delegated(req);
+    const c = await trusted(req);
     await deleteAccount(c.id, id(req));
     return reply.status(204).send();
   });
 
   app.post(`${BASE}/:accountId/test`, { schema: { summary: "Test the connection of an external mail account", tags, security } }, async (req) => {
-    const c = await delegated(req);
+    const c = await trusted(req);
     return { "@odata.context": ctx("/$entity"), ...accountOut(await testAccount(c.id, id(req)), lang(req)) };
   });
 }

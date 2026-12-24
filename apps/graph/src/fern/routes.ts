@@ -13,6 +13,15 @@
 //   GET    /v1.0/me/companions/{id}/runs/{rid}/events?after=n    Ereignisse als Server-Sent Events
 //   POST   /v1.0/me/companions/{id}/runs/{rid}/cancel
 //   POST   /v1.0/me/companions/{id}/runs/{rid}/permissions/{pid} { decision: allow | allowAlways | deny, answers?, message? }
+//   GET    /v1.0/me/companions/{id}/keys                         bestätigte Browser (vom Gerät) + wartende Schlüssel
+//   POST   /v1.0/me/companions/{id}/keys                         { key, name, sig } Schlüssel freigeben (unterschrieben)
+//   POST   /v1.0/me/companions/{id}/keys/{kid}/remove            { sig } Schlüssel entfernen (unterschrieben)
+//   POST   /v1.0/me/companions/{id}/keys/pending                 { key, name } neuer Browser wartet auf Freigabe
+//   DELETE /v1.0/me/companions/{id}/keys/pending/{kid}
+// Ende-zu-Ende-Bestätigung: alles, was auf dem Rechner etwas auslöst oder erlaubt (runs, cancel, permissions, Umbenennen,
+// keys), trägt ein Feld "sig" { kid, ts, nonce, sig } – die Unterschrift des Browsers. Die Graph prüft nur Form und
+// Grösse und reicht sie unverändert durch; sie kann sie weder prüfen noch bilden. Ob ein Befehl gilt, entscheidet allein
+// der Begleiter (apps/begleiter/lib/vertrauen.mjs).
 // Begleiter (Geräte-Token, kein Benutzer-Token; lib/permissions.ts lässt /companion/ durch):
 //   POST   /companion/v1/pair      { code, displayName, platform, version } -> { deviceId, token }
 //   GET    /companion/v1/events    Aufträge als Server-Sent Events
@@ -20,7 +29,7 @@
 // Greppbar: "fern gekoppelt|getrennt|verbunden|offline|sitzung gestartet|sitzung beendet|abgelehnt|fehler".
 // Nachrichteninhalte, Pfade und Tokens erscheinen nie im Log.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { authenticate, type Caller } from "../auth.js";
+import { authenticate, fromTrustedClient, type Caller } from "../auth.js";
 import { config } from "../config.js";
 import { BadRequest, GraphError, NotFound, Unauthorized } from "../errors.js";
 import type { Schluessel } from "../i18n/index.js";
@@ -29,7 +38,7 @@ import { fernConfig, fernErlaubt, starkAngemeldet } from "./config.js";
 import { pushConfig, listSubscriptions, removeSubscription, saveSubscription, sendPush, validSubscription, type PushMessage } from "./push.js";
 import { fernRelay, type FernLog, type Run, type RunEvent } from "./relay.js";
 import {
-  createDevice, createPairingCode, deleteDevice, deviceByToken, getDevice, listDevices, redeemPairingCode, touchDevice, type Device,
+  addPendingKey, createDevice, createPairingCode, deleteDevice, deviceByToken, getDevice, keyId, listDevices, listPendingKeys, redeemPairingCode, removePendingKey, touchDevice, type Device,
 } from "./store.js";
 
 const TAG = "Remote sessions";
@@ -52,6 +61,9 @@ const PING_MS = 20_000;
 let log: FernLog | undefined;
 /** Protokoll der Fern-Sitzungen (Tests); ohne Angabe das Fastify-Log */
 export function setFernLog(f: FernLog | undefined) { log = f; }
+let pairDelayMs: number | undefined;
+/** Verzögerung gedrosselter Kopplungsversuche (nur Tests; ohne Angabe 1 s) */
+export function setPairDelayMs(ms: number | undefined) { pairDelayMs = ms; }
 
 // ---------------------------------------------------------------- Prüfungen
 
@@ -67,7 +79,40 @@ const DEVICE_ERRORS: Record<string, [number, string, Schluessel]> = {
   imageUnknown: [404, "itemNotFound", "fern.imageNotFound"],
   invalid: [400, "invalidRequest", "fern.invalidOnDevice"],
   taskUnknown: [404, "itemNotFound", "fern.taskNotFound"],
+  permissionUnknown: [404, "itemNotFound", "fern.permissionNotFound"],
+  // Ende-zu-Ende-Bestätigung: der Begleiter hat die Unterschrift des Browsers nicht angenommen
+  signatureNoKeys: [403, "signatureNoKeys", "fern.signatureNoKeys"],
+  signatureRequired: [403, "signatureRequired", "fern.signatureRequired"],
+  signatureKeyUnknown: [403, "signatureKeyUnknown", "fern.signatureKeyUnknown"],
+  signatureInvalid: [403, "signatureInvalid", "fern.signatureInvalid"],
+  signatureExpired: [403, "signatureExpired", "fern.signatureExpired"],
+  signatureReplay: [409, "signatureReplay", "fern.signatureReplay"],
+  keyInvalid: [400, "invalidRequest", "fern.keyInvalid"],
+  keyUnknown: [404, "itemNotFound", "fern.keyNotFound"],
+  tooManyKeys: [409, "conflict", "fern.tooManyKeys"],
 };
+const KID = /^[A-Za-z0-9_-]{43}$/;
+const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
+const SIGNATURE = /^[A-Za-z0-9_-]{86}$/;
+
+/**
+ * Unterschrift des Browsers aus dem Rumpf: nur die vier bekannten Felder in fester Form und Grösse, sonst unverändert.
+ * Fehlt sie, geht der Befehl ohne sie weiter – der Begleiter lehnt dann ab (und meldet das verständlich).
+ */
+function sigOf(b: Record<string, unknown>): { sig?: { kid: string; ts: number; nonce: string; sig: string } } {
+  const s = b.sig;
+  if (s === undefined || s === null) return {};
+  const o = (typeof s === "object" && !Array.isArray(s) ? s : {}) as Record<string, unknown>;
+  if (typeof o.kid !== "string" || !KID.test(o.kid) || typeof o.ts !== "number" || !Number.isSafeInteger(o.ts) || o.ts <= 0
+    || typeof o.nonce !== "string" || !NONCE.test(o.nonce) || typeof o.sig !== "string" || !SIGNATURE.test(o.sig)) throw BadRequest("request.missingOrInvalid", { name: "sig" });
+  return { sig: { kid: o.kid, ts: o.ts, nonce: o.nonce, sig: o.sig } };
+}
+
+/** Beantwortet der Begleiter an dieser Verbindung jeden Auftrag und kennt er Schlüssel (ab Version 1.1)? */
+function neuerBegleiter(version: string | undefined): boolean {
+  const m = /^(\d+)\.(\d+)/.exec(version ?? "");
+  return !!m && (Number(m[1]) > 1 || (Number(m[1]) === 1 && Number(m[2]) >= 1));
+}
 const IMAGE_REF = /^\d{1,13}-\d{1,3}(-\d{1,3})?$/;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -191,6 +236,11 @@ export async function fernRoutes(app: FastifyInstance) {
       throw new GraphError(403, "ErrorAccessDenied", "fern.impersonationDenied");
     }
     ownerOnly(c); // dieselbe Sperre wie bei den weiteren Mailkonten: keine Anwendung, keine Vertretung
+    // nur aus der Oberfläche: ein Token eines angebundenen MCP-Clients (Connector) darf keinen Rechner steuern
+    if (!fromTrustedClient(c)) {
+      L("fern abgelehnt", { userId: c.id, grund: "client nicht vertraut" });
+      throw new GraphError(403, "ErrorAccessDenied", "auth.clientNotTrusted");
+    }
     if (!fernErlaubt(c.username)) {
       L("fern abgelehnt", { userId: c.id, grund: "nicht freigeschaltet" });
       throw new GraphError(403, "ErrorAccessDenied", "fern.notEnabled");
@@ -228,6 +278,12 @@ export async function fernRoutes(app: FastifyInstance) {
     if (!fernErlaubt(d.username)) {
       L("fern abgelehnt", { userId: d.userId, deviceId: d.id, grund: "nicht freigeschaltet" });
       throw new GraphError(403, "ErrorAccessDenied", "fern.notEnabled");
+    }
+    // optionales Höchstalter (FERN_GERAET_MAX_TAGE): danach gilt das Token nicht mehr, der Begleiter muss neu gekoppelt werden
+    const max = fernConfig.geraetMaxMs;
+    if (max > 0 && Date.now() - Date.parse(d.createdDateTime) > max) {
+      L("fern abgelehnt", { userId: d.userId, deviceId: d.id, grund: "geraete-token zu alt" });
+      throw Unauthorized("fern.deviceTokenInvalid");
     }
     return d;
   }
@@ -338,7 +394,7 @@ export async function fernRoutes(app: FastifyInstance) {
     const b = body(req);
     if (typeof b.title !== "string" || !b.title.trim() || b.title.length > 200) throw BadRequest("request.missingOrInvalid", { name: "title" });
     try {
-      await relay().request(d.id, { op: "rename", projectId: req.params.pid, sessionId: req.params.sid.toLowerCase(), title: b.title }, 20_000);
+      await relay().request(d.id, { op: "rename", projectId: req.params.pid, sessionId: req.params.sid.toLowerCase(), title: b.title, ...sigOf(b) }, 20_000);
     } catch (e) { throw deviceFailure(e); }
     L("fern sitzung umbenannt", { userId: c.id, deviceId: d.id });
     return { id: req.params.sid.toLowerCase(), title: b.title.trim() };
@@ -404,13 +460,14 @@ export async function fernRoutes(app: FastifyInstance) {
       if (!ok || (imgs as { data: string }[]).reduce((n, x) => n + x.data.length, 0) > 16_000_000) throw BadRequest("request.missingOrInvalid", { name: "message.images" });
       images = (imgs as { mediaType: string; data: string }[]).map((x) => ({ mediaType: x.mediaType, data: x.data }));
     }
+    const sig = sigOf(b);
     const r0 = relay();
     if (!r0.online(d.id)) throw new GraphError(409, "conflict", "fern.deviceOffline");
     if (sessionId && r0.sessionBusy(d.id, sessionId)) throw new GraphError(409, "conflict", "fern.sessionBusy");
     if (!r0.canStart(d.id)) throw new GraphError(429, "TooManyRequests", "fern.tooManyRuns");
     const run = r0.createRun({ userId: c.id, deviceId: d.id, projectId: b.projectId, sessionId });
     try {
-      const ack = await r0.request<{ sessionId?: string }>(d.id, { op: "start", runId: run.id, projectId: b.projectId, sessionId, text, permissionMode, model, effort, ...(images ? { images } : {}) }, 30_000);
+      const ack = await r0.request<{ sessionId?: string }>(d.id, { op: "start", runId: run.id, projectId: b.projectId, sessionId, text, permissionMode, model, effort, ...(images ? { images } : {}), ...sig }, 30_000);
       if (!run.sessionId && typeof ack?.sessionId === "string" && UUID.test(ack.sessionId)) run.sessionId = ack.sessionId;
     } catch (e) {
       r0.runs.delete(run.id);
@@ -446,11 +503,19 @@ export async function fernRoutes(app: FastifyInstance) {
     const c = await fernCaller(req);
     const d = await ownDevice(c, req.params.id);
     const run = ownRun(c, d, req.params.rid);
+    const sig = sigOf(body(req));
     const r = relay();
     if (!r.ended(run)) {
       const conn = r.connection(d.id);
-      if (conn) conn.send({ op: "cancel", runId: run.id });
-      else r.finish(run, "cancelled", { reason: "offline" });
+      if (!conn) r.finish(run, "cancelled", { reason: "offline" });
+      else if (neuerBegleiter(conn.version)) {
+        // der Begleiter prüft die Unterschrift und sagt, ob er abbricht (sonst bliebe ein abgelehnter Abbruch unbemerkt)
+        try { await r.request(d.id, { op: "cancel", runId: run.id, ...sig }, 15_000); } catch (e) {
+          const g = deviceFailure(e);
+          L("fern abgelehnt", { userId: c.id, deviceId: d.id, runId: run.id, grund: g.schluessel });
+          throw g;
+        }
+      } else conn.send({ op: "cancel", runId: run.id, ...sig });
     }
     return reply.code(204).send();
   });
@@ -476,34 +541,122 @@ export async function fernRoutes(app: FastifyInstance) {
       if (typeof b.message !== "string" || b.message.length > 2000 || b.decision !== "deny") throw BadRequest("request.missingOrInvalid", { name: "message" });
       message = b.message;
     }
+    const sig = sigOf(b);
     const pid = req.params.pid;
-    if (!PERM.test(pid) || !run.permissions.has(pid)) throw NotFound("fern.permissionNotFound");
+    const offen = PERM.test(pid) ? run.permissions.get(pid) : undefined;
+    if (!offen) throw NotFound("fern.permissionNotFound");
     const r = relay();
     const conn = r.connection(d.id);
     if (!conn) throw new GraphError(409, "conflict", "fern.deviceOffline");
     run.permissions.delete(pid);
-    conn.send({ op: "permission", runId: run.id, permissionId: pid, decision: b.decision, ...(answers ? { answers } : {}), ...(message ? { message } : {}) });
+    const cmd = { op: "permission", runId: run.id, permissionId: pid, decision: b.decision, ...(answers ? { answers } : {}), ...(message ? { message } : {}), ...sig };
+    if (neuerBegleiter(conn.version)) {
+      // der Begleiter prüft die Unterschrift; lehnt er ab, bleibt die Frage offen und die Oberfläche erfährt den Grund
+      try { await r.request(d.id, cmd, 15_000); } catch (e) {
+        const g = deviceFailure(e);
+        if (!r.ended(run) && g.schluessel !== "fern.permissionNotFound") run.permissions.set(pid, offen);
+        L("fern abgelehnt", { userId: c.id, deviceId: d.id, runId: run.id, grund: g.schluessel });
+        throw g;
+      }
+    } else conn.send(cmd);
     r.push(run, "permissionReplied", { id: pid, decision: b.decision });
     L("fern freigabe beantwortet", { userId: c.id, deviceId: d.id, runId: run.id, entscheidung: b.decision });
     return reply.code(204).send();
   });
 
+  // ---- Bestätigte Browser (Ende-zu-Ende-Bestätigung). Die Liste führt der Begleiter; die Graph lagert nur wartende
+  //      Schlüssel zwischen und reicht unterschriebene Änderungen durch.
+
+  app.get<{ Params: { id: string } }>("/v1.0/me/companions/:id/keys", s("Browsers confirmed on a companion device and keys waiting for approval"), async (req) => {
+    const c = await fernCaller(req);
+    const d = await ownDevice(c, req.params.id);
+    const conn = relay().connection(d.id);
+    if (!conn) throw new GraphError(409, "conflict", "fern.deviceOffline");
+    const pending = await listPendingKeys(c.id, d.id);
+    // älterer Begleiter: kennt keine Schlüssel und prüft nichts
+    if (!neuerBegleiter(conn.version)) return { supported: false, required: false, value: [], pending };
+    try {
+      const data = await relay().request<{ required?: unknown; keys?: unknown }>(d.id, { op: "keys" });
+      const value = (Array.isArray(data?.keys) ? data.keys : []).slice(0, 50).flatMap((k: unknown) => {
+        const o = (k ?? {}) as Record<string, unknown>;
+        return typeof o.kid === "string" && KID.test(o.kid) ? [{ kid: o.kid, name: typeof o.name === "string" ? o.name.slice(0, 80) : "", addedDateTime: typeof o.addedDateTime === "string" ? o.addedDateTime.slice(0, 40) : null }] : [];
+      });
+      return { supported: true, required: data?.required !== false, value, pending: pending.filter((p) => !value.some((v) => v.kid === p.kid)) };
+    } catch (e) { throw deviceFailure(e); }
+  });
+
+  const keyName = (v: unknown) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60) : "");
+
+  app.post<{ Params: { id: string } }>("/v1.0/me/companions/:id/keys/pending", s("Ask for approval of this browser's key on a companion device"), async (req, reply) => {
+    const c = await fernCaller(req);
+    const d = await ownDevice(c, req.params.id);
+    const b = body(req);
+    const kid = typeof b.key === "string" ? keyId(b.key) : undefined;
+    if (!kid) throw BadRequest("fern.keyInvalid");
+    if (!(await addPendingKey(c.id, d.id, { kid, key: b.key as string, name: keyName(b.name) || "Browser" }))) throw new GraphError(409, "conflict", "fern.tooManyPendingKeys");
+    L("fern schluessel wartet", { userId: c.id, deviceId: d.id });
+    return reply.code(201).send({ kid });
+  });
+
+  app.delete<{ Params: { id: string; kid: string } }>("/v1.0/me/companions/:id/keys/pending/:kid", s("Withdraw a key waiting for approval"), async (req, reply) => {
+    const c = await fernCaller(req);
+    const d = await ownDevice(c, req.params.id);
+    if (!KID.test(req.params.kid)) throw NotFound("fern.keyNotFound");
+    await removePendingKey(c.id, d.id, req.params.kid);
+    return reply.code(204).send();
+  });
+
+  app.post<{ Params: { id: string } }>("/v1.0/me/companions/:id/keys", s("Approve a browser key on a companion device (signed by a confirmed browser)"), async (req, reply) => {
+    const c = await fernCaller(req);
+    const d = await ownDevice(c, req.params.id);
+    const b = body(req);
+    const kid = typeof b.key === "string" ? keyId(b.key) : undefined;
+    if (!kid || typeof b.name !== "string" || b.name.length > 60) throw BadRequest("fern.keyInvalid");
+    try {
+      // key und name unverändert: beides ist unterschrieben
+      await relay().request(d.id, { op: "keyAdd", key: b.key, name: b.name, ...sigOf(b) });
+    } catch (e) {
+      const g = deviceFailure(e);
+      L("fern abgelehnt", { userId: c.id, deviceId: d.id, grund: g.schluessel });
+      throw g;
+    }
+    await removePendingKey(c.id, d.id, kid);
+    L("fern schluessel freigegeben", { userId: c.id, deviceId: d.id });
+    return reply.code(201).send({ kid });
+  });
+
+  app.post<{ Params: { id: string; kid: string } }>("/v1.0/me/companions/:id/keys/:kid/remove", s("Remove a confirmed browser from a companion device (signed)"), async (req, reply) => {
+    const c = await fernCaller(req);
+    const d = await ownDevice(c, req.params.id);
+    if (!KID.test(req.params.kid)) throw NotFound("fern.keyNotFound");
+    try {
+      await relay().request(d.id, { op: "keyRemove", kid: req.params.kid, ...sigOf(body(req)) });
+    } catch (e) {
+      const g = deviceFailure(e);
+      L("fern abgelehnt", { userId: c.id, deviceId: d.id, grund: g.schluessel });
+      throw g;
+    }
+    L("fern schluessel entfernt", { userId: c.id, deviceId: d.id });
+    return reply.code(204).send();
+  });
+
   // ---------------------------------------------------------------- Begleiter
 
-  // Kopplung: Fehlversuche je Adresse begrenzen (der Code hat ~50 Bit und gilt Minuten, trotzdem kein Durchprobieren)
+  // Kopplung: Gegen das Durchprobieren schützt der Code selbst (10 Zeichen aus 32 = 50 Bit, gilt Minuten und einmal:
+  // selbst 1000 Versuche je Sekunde treffen in 10 Minuten mit rund 1 : 2 Milliarden). Fehlversuche je Adresse werden
+  // gezählt, aber die Zählung sperrt NIE einen gültigen Code: hinter dem Proxy teilen sich alle dieselbe Adresse, und
+  // eine harte Sperre liesse jeden mit zehn falschen Codes die Kopplung für alle abschalten. Über der Grenze wird ein
+  // falscher Code verzögert und mit 429 beantwortet; die Zahl gleichzeitig verzögerter Antworten ist begrenzt.
   const fails = new Map<string, { n: number; since: number }>();
   const FAIL_WINDOW = 15 * 60_000;
   const FAIL_MAX = 10;
+  const FAIL_DELAY_MS = 1000;
+  const FAIL_DELAY_MAX = 50;
+  let delayed = 0;
 
   app.post("/companion/v1/pair", hidden, async (req, reply) => {
     const now = Date.now();
     const f = fails.get(req.ip);
-    if (f && now - f.since < FAIL_WINDOW && f.n >= FAIL_MAX) {
-      L("fern abgelehnt", { grund: "kopplung gedrosselt", ip: req.ip });
-      const e = new GraphError(429, "TooManyRequests", "fern.pairingThrottled");
-      (e as GraphError & { retryAfter?: number }).retryAfter = Math.ceil((f.since + FAIL_WINDOW - now) / 1000);
-      throw e;
-    }
     const b = body(req);
     const p = typeof b.code === "string" && b.code.length <= 40 ? await redeemPairingCode(b.code) : undefined;
     if (!p) {
@@ -511,6 +664,16 @@ export async function fernRoutes(app: FastifyInstance) {
       x.n++;
       fails.set(req.ip, x);
       if (fails.size > 10_000) for (const [k, v] of fails) if (now - v.since > FAIL_WINDOW) fails.delete(k);
+      if (x.n > FAIL_MAX) {
+        L("fern abgelehnt", { grund: "kopplung gedrosselt", ip: req.ip });
+        if (delayed < FAIL_DELAY_MAX) {
+          delayed++;
+          try { await new Promise((ok) => setTimeout(ok, pairDelayMs ?? FAIL_DELAY_MS)); } finally { delayed--; }
+        }
+        const e = new GraphError(429, "TooManyRequests", "fern.pairingThrottled");
+        (e as GraphError & { retryAfter?: number }).retryAfter = Math.ceil((x.since + FAIL_WINDOW - now) / 1000);
+        throw e;
+      }
       L("fern abgelehnt", { grund: "koppelcode ungueltig", ip: req.ip });
       throw BadRequest("fern.pairingCodeInvalid");
     }
@@ -540,7 +703,7 @@ export async function fernRoutes(app: FastifyInstance) {
     const sse = openSse(req, reply, () => {
       if (conn && r.detach(conn)) L("fern offline", { userId: d.userId, deviceId: d.id });
     });
-    conn = r.attach({ deviceId: d.id, userId: d.userId, send: (cmd) => sse.send("cmd", cmd), close: () => sse.close() });
+    conn = r.attach({ deviceId: d.id, userId: d.userId, version, send: (cmd) => sse.send("cmd", cmd), close: () => sse.close() });
     L("fern verbunden", { userId: d.userId, deviceId: d.id, version });
     sse.send("hello", { deviceId: d.id, displayName: d.displayName });
     return reply;

@@ -405,8 +405,11 @@ export function parseWall(s: string): Wall {
 /** Graph dateTimeTimeZone -> UTC-ms */
 export function graphToUtc(dt: { dateTime?: string; timeZone?: string } | undefined): number {
   if (!dt?.dateTime) throw BadRequest("request.missing", { name: "dateTime" });
-  if (/(Z|[+-]\d{2}:?\d{2})$/.test(dt.dateTime)) return Date.parse(dt.dateTime);
-  return wallToUtc(parseWall(dt.dateTime), toIana(dt.timeZone));
+  if (typeof dt.dateTime !== "string") throw BadRequest("request.invalidDateTime", { value: String(dt.dateTime) });
+  const ms = /(Z|[+-]\d{2}:?\d{2})$/.test(dt.dateTime) ? Date.parse(dt.dateTime) : wallToUtc(parseWall(dt.dateTime), toIana(dt.timeZone));
+  // ungültige Angaben (NaN) nie weiterreichen: Vergleiche damit sind immer falsch und hebeln Bereichsprüfungen aus
+  if (!Number.isFinite(ms)) throw BadRequest("request.invalidDateTime", { value: dt.dateTime });
+  return ms;
 }
 
 /** Abfrage-Parameter (startDateTime=...) -> UTC-ms; ohne Versatz = UTC. */

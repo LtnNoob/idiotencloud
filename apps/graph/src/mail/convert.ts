@@ -3,6 +3,7 @@ import { MailParser, simpleParser } from "mailparser";
 import type { Readable } from "node:stream";
 import type { FolderInfo, FolderStatus, RawMessage } from "./types.js";
 import { text, type Schluessel } from "../i18n/index.js";
+import { stripTags } from "./html.js";
 import {
   ROOT_FOLDER_ID,
   encodeAttachmentId,
@@ -208,7 +209,7 @@ export function categoriesFromFlags(flags: string[]): string[] {
 }
 
 function stripHtml(h: string): string {
-  return h.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+  return stripTags(h, " ", true).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 }
 
 /** Wichtigkeit aus Importance / X-Priority / Priority (mailparser liefert sie nicht zuverlässig). */

@@ -38,7 +38,8 @@ export function HtmlBody({ html, isHtml, allowRemote, cid, title, dark }: { html
     const link = dark && !ownColors ? `hsl(${token("--link")})` : "hsl(210 35% 42%)";
     const bg = dark && ownColors ? "#fff" : "transparent";
     const img = allowRemote ? "img-src data: blob: 'self' https: http:" : "img-src data: blob: 'self'";
-    const csp = `default-src 'none'; ${img}; style-src 'unsafe-inline'; font-src 'self' data:; media-src 'none'; form-action 'none'`;
+    // Schriften nur die der Suite (/_next/…), nicht jede Adresse der eigenen Herkunft
+    const csp = `default-src 'none'; ${img}; style-src 'unsafe-inline'; font-src ${location.origin}/_next/ data:; media-src 'none'; form-action 'none'; base-uri 'none'`;
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><title>${title.replace(/</g, "&lt;")}</title>
 <style>${suiteFonts()}
 html,body{margin:0;padding:0;background:${bg}}

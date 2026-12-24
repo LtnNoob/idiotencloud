@@ -9,9 +9,24 @@ const env = (name: string, fallback = "") => process.env[name] ?? fallback;
 const num = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
 const strip = (u: string) => u.replace(/\/+$/, "");
 
+/**
+ * TRUST_PROXY: welchen vorgelagerten Proxys (Tunnel, WAF) X-Forwarded-For geglaubt wird – deren Adressen oder Netze,
+ * mit Komma getrennt ("10.20.30.10, 10.0.0.0/8"). Leer/false: niemandem (nur die Gegenstelle der TCP-Verbindung zählt).
+ * Pauschales Vertrauen ("true") gibt es nicht – jeder könnte seine Adresse frei wählen – und auch keine blosse Anzahl
+ * von Sprüngen: die prüft die Gegenstelle nicht (Fastify wertet eine Zahl deshalb gar nicht aus).
+ */
+function trustProxy(v: string): false | string {
+  const s = v.trim();
+  if (!s || /^(false|0|off|no)$/i.test(s)) return false;
+  if (/^(\d+|true|on|yes|\*)$/i.test(s)) throw new Error("TRUST_PROXY: bitte die Adressen oder Netze der vorgelagerten Proxys angeben (kein true, keine Anzahl)");
+  return s;
+}
+
 export const config = {
   port: num("PORT", 8080),
   host: env("HOST", "0.0.0.0"),
+  /** Proxys, deren X-Forwarded-For gilt (siehe trustProxy oben); bestimmt req.ip für Drosselung und Protokoll */
+  trustProxy: trustProxy(env("TRUST_PROXY")),
   /** Öffentliche Basis-URL der API, z. B. https://wolke.example/graph */
   publicUrl: env("PUBLIC_URL", "http://localhost:8080"),
   oidc: {
@@ -119,6 +134,14 @@ export const config = {
     claudeModels: env("ASSISTANT_CLAUDE_MODELS", "opus,sonnet,haiku").split(",").map((s) => s.trim()).filter(Boolean),
     /** Pseudo-Terminal für `claude auth login`: script (util-linux, Standard) oder none */
     claudePty: env("ASSISTANT_CLAUDE_PTY", "script") === "none" ? ("none" as const) : ("script" as const),
+    /**
+     * Läufer (assistant/laeufer.ts): eigener Container ohne die Geheimnisse der Graph, der opencode und Claude Code je
+     * Person unter eigenem Betriebssystem-Benutzer startet. Mit Adresse (z. B. http://laeufer:8090) startet die Graph
+     * selbst kein Fremdprogramm mehr; ohne startet sie lokal (Entwicklung, Tests). Das Geheimnis gilt nur für diese
+     * Schnittstelle (mindestens 32 Zeichen).
+     */
+    runnerUrl: strip(env("ASSISTANT_RUNNER_URL")),
+    runnerSecret: env("ASSISTANT_RUNNER_SECRET"),
   },
   /**
    * MCP-Clients mit eigener Anmeldung (Claude Code, claude.ai-Connector): Scopes, die sie bei Keycloak anfordern sollen

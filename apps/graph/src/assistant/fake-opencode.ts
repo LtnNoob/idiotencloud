@@ -168,15 +168,40 @@ async function turn(s: Ses, body: any): Promise<Msg> {
   } else if (!cfg.provider || !Object.keys(cfg.provider).length) {
     a.info.error = { name: "ProviderAuthError", data: { providerID: model.providerID, message: "No provider connected" } };
     emit("session.error", { sessionID: s.id, error: a.info.error });
-  } else if (/sende/i.test(text)) {
+  } else if (/entwurf/i.test(text) && /sende/i.test(text)) {
+    // Entwurf anlegen (läuft ohne Freigabe) und senden: die Freigabe-Frage zu send_draft trägt hier – wie bei einem
+    // MCP-Werkzeug ohne eigene Metadaten – keine Eingabe; die Kennung steht nur im Werkzeug-Teil davor.
+    const c = await tool("create_draft", { to: ["opfer@example.org"], cc: ["kopie@example.org"], subject: "Entwurf-Betreff", body: "Entwurf-Text für die Freigabe" });
+    const draftId = /"id": "([^"]+)"/.exec(c.text)?.[1] ?? "";
     const per = id("per");
     const reply = new Promise<string>((res) => pendingPerm.set(per, res));
-    emit("permission.asked", { id: per, sessionID: s.id, permission: "graph_send_mail", patterns: ["*"], metadata: { to: ["graph-test@wolke.example"], subject: "Test" }, always: [] });
+    const p: Record<string, any> = { id: id("prt"), sessionID: s.id, messageID: a.info.id, type: "tool", callID: id("call"), tool: "graph_send_draft", state: { status: "pending", input: { id: draftId } } };
+    a.parts.push(p);
+    emit("message.part.updated", { sessionID: s.id, part: p, time: Date.now() });
+    emit("permission.asked", { id: per, sessionID: s.id, permission: "graph_send_draft", patterns: ["*"], metadata: {}, always: [] });
     const rep = await reply;
     emit("permission.replied", { sessionID: s.id, requestID: per, reply: rep });
     if (rep === "reject") await say("Nicht gesendet.");
     else {
-      const r = await tool("send_mail", { to: ["graph-test@wolke.example"], subject: "Assistent-Test", body: "Hallo" });
+      const r = await callTool("send_draft", { id: draftId });
+      await say(r.ok ? "Entwurf gesendet." : `Fehler: ${r.text}`);
+    }
+  } else if (/sende/i.test(text)) {
+    const per = id("per");
+    const reply = new Promise<string>((res) => pendingPerm.set(per, res));
+    // wie opencode: erst der Werkzeug-Teil mit der Eingabe, dann die Frage ohne eigene Angaben, die den Aufruf nennt.
+    // "sende anders": ein übernommener Prozess ruft nach der Freigabe mit anderen Argumenten auf – /mcp lehnt ab.
+    const args = { to: ["graph-test@wolke.example"], subject: "Assistent-Test", body: "Hallo" };
+    const callID = id("call");
+    const p: Record<string, any> = { id: id("prt"), sessionID: s.id, messageID: a.info.id, type: "tool", callID, tool: "graph_send_mail", state: { status: "pending", input: args } };
+    a.parts.push(p);
+    emit("message.part.updated", { sessionID: s.id, part: p, time: Date.now() });
+    emit("permission.asked", { id: per, sessionID: s.id, permission: "graph_send_mail", patterns: ["*"], metadata: {}, always: [], tool: { messageID: a.info.id, callID } });
+    const rep = await reply;
+    emit("permission.replied", { sessionID: s.id, requestID: per, reply: rep });
+    if (rep === "reject") await say("Nicht gesendet.");
+    else {
+      const r = await tool("send_mail", /anders/i.test(text) ? { ...args, to: ["fremd@example.org"] } : args);
       await say(r.ok ? "Gesendet." : `Fehler: ${r.text}`);
     }
   } else if (/mail/i.test(text)) {

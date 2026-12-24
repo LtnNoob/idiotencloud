@@ -17,6 +17,8 @@ import s from "./OpenCode.module.css";
 const TOOL_KEYS = ["get_profile", "list_mail_folders", "list_messages", "get_message", "create_draft", "send_draft", "send_mail", "reply_to_message", "list_events", "create_event", "list_contacts", "list_task_lists", "list_tasks", "create_task", "update_task", "list_files", "read_file", "search"];
 const SUGGESTIONS = ["s1", "s2", "s3"] as const;
 const compact = (n: number) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
+/** Kennung aus der Adresse (?c=…): nur Zeichen, die keinen Pfad bilden können */
+const ID_OK = /^[A-Za-z0-9._~-]{1,128}$/;
 
 export function OpenCodeView() {
   const t = useTranslations("opencode");
@@ -35,12 +37,12 @@ export function OpenCodeView() {
   const [error, setError] = useState<unknown>(null);
   const abort = useRef<AbortController | null>(null);
   const threadEnd = useRef<HTMLDivElement | null>(null);
-  const messages = useGraph<Page<ChatMessage>>(current ? `/copilot/conversations/${current}/messages` : null);
+  const messages = useGraph<Page<ChatMessage>>(current ? `/copilot/conversations/${encodeURIComponent(current)}/messages` : null);
 
   // Auswahl aus der Adresse (?c=…) übernehmen und dorthin zurückschreiben
   useEffect(() => {
     const c = new URLSearchParams(window.location.search).get("c");
-    if (c) setCurrent(c);
+    if (c && ID_OK.test(c)) setCurrent(c);
   }, []);
   useEffect(() => {
     const u = new URL(window.location.href);
@@ -113,13 +115,13 @@ export function OpenCodeView() {
 
   const stop = useCallback(async () => {
     if (!current) return;
-    try { await graph(`/copilot/conversations/${current}/cancel`, { method: "POST" }); } catch (e) { setError(e); }
+    try { await graph(`/copilot/conversations/${encodeURIComponent(current)}/cancel`, { method: "POST" }); } catch (e) { setError(e); }
   }, [current]);
 
   const answer = useCallback(async (p: PermissionRequest, reply: "once" | "always" | "reject") => {
     if (!current) return;
     setPermissions((x) => x.filter((y) => y.id !== p.id));
-    try { await graph(`/copilot/conversations/${current}/permissions/${p.id}`, { method: "POST", body: { reply } }); } catch (e) { setError(e); }
+    try { await graph(`/copilot/conversations/${encodeURIComponent(current)}/permissions/${encodeURIComponent(p.id)}`, { method: "POST", body: { reply } }); } catch (e) { setError(e); }
   }, [current]);
 
   const remove = useCallback(async (id: string) => {

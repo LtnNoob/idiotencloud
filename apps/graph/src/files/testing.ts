@@ -57,7 +57,8 @@ export const testCaller: Caller = {
   groups: [],
   scopes: [],
   token: "tok-alex",
-  claims: { sub: "11111111-2222-3333-4444-555555555555", azp: "graph-test" },
+  // azp des Web-Clients: schreibende Verzeichnis-Routen verlangen einen vertrauten Client (auth.ts requireTrustedClient)
+  claims: { sub: "11111111-2222-3333-4444-555555555555", azp: "idiotencloud-web" },
 };
 
 /** Attrappen einsetzen; liefert das Fake-HTTP. */

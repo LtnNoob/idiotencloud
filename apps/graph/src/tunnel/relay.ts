@@ -18,7 +18,8 @@ import { wsAblehnen, wsAnnehmen, type WsConn } from "../lib/ws.js";
 /** größtes Datagramm (inneres Paket höchstens 1280 Byte + WireGuard-Kopf; Reserve) – wie wsbind.MaxPaket */
 export const MAX_PAKET = 2048;
 
-export interface TunnelPerson { userId: string; username: string }
+/** sid: SSO-Sitzung, aus der das Ticket stammt – der Kanal endet mit ihr (Abmelden, Sperre) */
+export interface TunnelPerson { userId: string; username: string; sid?: string }
 
 export interface TunnelDeps {
   /** Ticket einlösen (einmalig); undefined = unbekannt, abgelaufen oder schon benutzt */
@@ -165,10 +166,18 @@ export class TunnelRelay {
     for (const k of [...this.kanaele.values()]) if (k.zuletzt < grenze) k.ws.close(1001);
   }
 
-  /** Kanäle einer Person schließen (Abmelden, Sperren) */
-  trennen(userId: string): number {
+  /**
+   * Kanäle einer Person schließen (Abmelden, Sperren). Mit sid nur die Kanäle dieser Anmeldung – und die, deren
+   * Anmeldung unbekannt ist (im Zweifel zu).
+   */
+  trennen(userId: string, sid?: string): number {
     let n = 0;
-    for (const k of [...this.kanaele.values()]) if (k.person.userId === userId) { k.ws.close(1008); n++; }
+    for (const k of [...this.kanaele.values()]) {
+      if (k.person.userId !== userId) continue;
+      if (sid && k.person.sid && k.person.sid !== sid) continue;
+      k.ws.close(1008);
+      n++;
+    }
     return n;
   }
 }

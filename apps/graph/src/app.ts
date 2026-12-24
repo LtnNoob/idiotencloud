@@ -25,6 +25,8 @@ export async function buildApp() {
     genReqId: (req) => (req.headers["client-request-id"] as string) || randomUUID(),
     requestIdHeader: false,
     maxParamLength: 1000, // lange Laufwerks-, Element- und Nachrichten-IDs
+    // X-Forwarded-For nur von den benannten Proxys (TRUST_PROXY); ohne Angabe gilt die Gegenstelle der Verbindung
+    trustProxy: config.trustProxy,
   });
 
   // Prüfprotokoll der weiteren E-Mail-Konten (greppbar "fremdkonto …", nie mit Zugangsdaten)
@@ -32,6 +34,8 @@ export async function buildApp() {
 
   app.addHook("onSend", async (req, reply) => {
     reply.header("request-id", req.id);
+    // Inhalte aus fremder Hand (Anhänge, Dateien) tragen einen fremdbestimmten Content-Type: nie erraten lassen
+    reply.header("x-content-type-options", "nosniff");
   });
   // eigene Aktivität des Benutzers (delegiertes Token, auch über die Web-Oberfläche) für seine Sitzung vermerken;
   // Anwendungen, Webhook-Abgleiche und Upload-Fragmente ohne Anmeldung haben keinen solchen Aufrufer.
@@ -53,14 +57,18 @@ export async function buildApp() {
   });
 
   app.setErrorHandler((err, req, reply) => sendError(req, reply, err));
-  installThrottle(app);
-  installPermissions(app);
+  // Drosselung: ohne Authorization-Kopf je Adresse (vor der Anmeldung), sonst nach der Token-Prüfung je Aufrufer
+  const throttle = installThrottle(app);
+  installPermissions(app, throttle);
   app.setNotFoundHandler((req, reply) => sendError(req, reply, NotFound()));
 
   // lebt (ohne Abhängigkeiten) / bereit (Postgres, JWKS … laut lib/health.ts)
   app.get("/healthz", { schema: { hide: true } }, async () => ({ status: "ok" }));
-  app.get("/readyz", { schema: { hide: true } }, async (_req, reply) => {
+  // /readyz ist öffentlich: nach aussen je Prüfung nur "ok"/"nicht bereit"; die Fehlertexte (interne Hostnamen …) gehen
+  // ins Log. Das Ergebnis gilt einige Sekunden (lib/health.ts), damit nicht jeder Aufruf die Prüfungen auslöst.
+  app.get("/readyz", { schema: { hide: true } }, async (req, reply) => {
     const r = await readiness();
+    if (r.fresh) for (const [pruefung, grund] of Object.entries(r.details)) req.log.warn({ pruefung, grund }, "readyz: Prüfung fehlgeschlagen");
     return reply.code(r.ok ? 200 : 503).send({ status: r.ok ? "ok" : "nicht bereit", checks: r.checks });
   });
   app.get("/openapi.json", { schema: { hide: true } }, async () => app.swagger());

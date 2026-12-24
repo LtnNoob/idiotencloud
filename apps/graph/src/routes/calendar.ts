@@ -9,7 +9,7 @@ import {
   setPartstat, startOf, exdatesOf, type EventCtx, type EventInput, type GraphEvent, type ParsedCal,
 } from "../dav/event.js";
 import { newComp, prop, props, setProp, setText, val, type Comp } from "../dav/ical.js";
-import { collectionId, decodeToken, encodeToken, objectId, parseCollectionId, parseObjectId } from "../dav/ids.js";
+import { collectionId, decodeToken, DeltaTokenInvalid, encodeToken, objectId, parseCollectionId, parseObjectId } from "../dav/ids.js";
 import { applyQuery } from "../dav/query.js";
 import { eventSearch } from "../dav/search.js";
 import { registerSearchProvider } from "../lib/search.js";
@@ -83,6 +83,8 @@ const byStart = (a: GraphEvent, b: GraphEvent) => a.start.dateTime.localeCompare
 
 async function loadObject(ctx: DavCtx, id: string) {
   const ref = parseObjectId(id);
+  // Der Pfad in der ID kommt vom Aufrufer: nur Kalender dieses Postfachs (nie ein fremder Pfad oder eine URL)
+  if (!(await eventCalendars(ctx.backend)).some((c) => c.path === ref.path)) throw NotFound("cal.eventNotFound");
   const obj = await ctx.backend.getObject(ref.path, ref.name);
   if (!obj) throw NotFound("cal.eventNotFound");
   const pc = parseCal(obj.data);
@@ -131,10 +133,27 @@ async function save(ctx: DavCtx, path: string, obj: DavObject, pc: ParsedCal) {
   return ctx.backend.putObject(path, obj.name, finishCal(pc.cal), obj.etag || undefined);
 }
 
+// Obergrenzen: eine einzelne Anfrage darf den Prozess nicht minutenlang rechnen lassen (alles hier läuft synchron).
+const DAY_MS = 86400000;
+/** calendarView, instances: höchstens 5 Jahre */
+const MAX_VIEW_DAYS = 1830;
+/** getSchedule (wie Microsoft) und findMeetingTimes: höchstens 62 Tage */
+const MAX_SCHEDULE_DAYS = 62;
+const MAX_SCHEDULES = 100;
+const MAX_ATTENDEES = 100;
+const MAX_TIME_SLOTS = 20;
+const MAX_CANDIDATES = 100;
+
+function checkSpan(from: number, to: number, days: number) {
+  if (!Number.isFinite(from) || !Number.isFinite(to)) throw BadRequest("request.invalidValue", { name: "dateTime" });
+  if (to - from > days * DAY_MS) throw BadRequest("cal.rangeTooLarge", { days });
+}
+
 function rangeOf(req: FastifyRequest) {
   const from = parseInstant(q(req).startDateTime, "startDateTime");
   const to = parseInstant(q(req).endDateTime, "endDateTime");
   if (to <= from) throw BadRequest("cal.endDateTimeAfterStart");
+  checkSpan(from, to, MAX_VIEW_DAYS);
   return { from, to };
 }
 
@@ -374,8 +393,13 @@ export async function calendarRoutes(app: FastifyInstance) {
     const qs = q(req);
     const tokStr = qs.$deltatoken ?? qs.$skiptoken;
     let tok: Tok;
-    if (tokStr) tok = decodeToken<Tok>(tokStr);
-    else {
+    if (tokStr) {
+      // signiert (dav/ids.ts) und trotzdem geprüft: nur Kalender dieses Postfachs
+      const given = decodeToken<Tok>(tokStr);
+      if (!(await eventCalendars(ctx.backend)).some((c) => c.path === given.p)) throw DeltaTokenInvalid();
+      if (view && !(Number.isFinite(given.f) && Number.isFinite(given.t))) throw DeltaTokenInvalid();
+      tok = given;
+    } else {
       const path = await calendarPath(req, ctx);
       tok = { p: path, s: "" };
       if (view) { const r = rangeOf(req); tok.f = r.from; tok.t = r.to; }
@@ -400,11 +424,14 @@ export async function calendarRoutes(app: FastifyInstance) {
   // --- Frei/Gebucht
   route(app, "POST", "/calendar/getSchedule", TAG, async (req, _r, ctx) => {
     const b = body<{ schedules?: string[]; startTime?: { dateTime?: string; timeZone?: string }; endTime?: { dateTime?: string; timeZone?: string }; availabilityViewInterval?: number }>(req);
-    if (!b.schedules?.length) throw BadRequest("request.required", { name: "schedules" });
+    if (!Array.isArray(b.schedules) || !b.schedules.length) throw BadRequest("request.required", { name: "schedules" });
+    if (b.schedules.length > MAX_SCHEDULES) throw BadRequest("request.tooManyItems", { name: "schedules", max: MAX_SCHEDULES });
+    if (b.schedules.some((s) => typeof s !== "string")) throw BadRequest("request.invalidValue", { name: "schedules" });
     const from = graphToUtc(b.startTime), to = graphToUtc(b.endTime);
     if (to <= from) throw BadRequest("cal.endTimeAfterStart");
+    checkSpan(from, to, MAX_SCHEDULE_DAYS);
     const interval = b.availabilityViewInterval ?? 30;
-    if (interval < 5 || interval > 1440) throw BadRequest("cal.availabilityInterval", { min: 5, max: 1440 });
+    if (typeof interval !== "number" || !(interval >= 5 && interval <= 1440)) throw BadRequest("cal.availabilityInterval", { min: 5, max: 1440 });
     const tz = ctx.tz.label !== "UTC" || !b.startTime?.timeZone ? ctx.tz : { label: b.startTime.timeZone, iana: toIana(b.startTime.timeZone) };
     const fb = await ctx.backend.freeBusy(b.schedules, from, to);
     return {
@@ -435,12 +462,20 @@ export async function calendarRoutes(app: FastifyInstance) {
     const dur = b.meetingDuration ? durationMs(b.meetingDuration) : 30 * 60000;
     if (dur <= 0) throw BadRequest("request.invalidValue", { name: "meetingDuration" });
     const max = b.maxCandidates ?? 5;
-    const slotsIn = b.timeConstraint?.timeSlots?.length
-      ? b.timeConstraint.timeSlots.map((s) => ({ start: graphToUtc(s.start), end: graphToUtc(s.end) }))
+    if (typeof max !== "number" || !(max >= 0 && max <= MAX_CANDIDATES)) throw BadRequest("request.invalidValue", { name: "maxCandidates" });
+    const slotList = b.timeConstraint?.timeSlots;
+    if (slotList !== undefined && slotList !== null && !Array.isArray(slotList)) throw BadRequest("request.invalidValue", { name: "timeConstraint.timeSlots" });
+    if (slotList && slotList.length > MAX_TIME_SLOTS) throw BadRequest("request.tooManyItems", { name: "timeConstraint.timeSlots", max: MAX_TIME_SLOTS });
+    if (b.attendees !== undefined && b.attendees !== null && !Array.isArray(b.attendees)) throw BadRequest("request.invalidValue", { name: "attendees" });
+    if (b.attendees && b.attendees.length > MAX_ATTENDEES) throw BadRequest("request.tooManyItems", { name: "attendees", max: MAX_ATTENDEES });
+    const slotsIn = slotList?.length
+      ? slotList.map((s) => ({ start: graphToUtc(s?.start), end: graphToUtc(s?.end) }))
       : [{ start: Date.now(), end: Date.now() + 7 * 86400000 }];
-    const slotTz = b.timeConstraint?.timeSlots?.[0]?.start?.timeZone;
+    // Gesamtzeitraum begrenzt: die Suche geht in 30-Minuten-Schritten mit Zeitzonen-Rechnung je Schritt
+    checkSpan(Math.min(...slotsIn.map((s) => s.start)), Math.max(...slotsIn.map((s) => s.end)), MAX_SCHEDULE_DAYS);
+    const slotTz = slotList?.[0]?.start?.timeZone;
     const tzName = ctx.tz.label !== "UTC" ? ctx.tz : slotTz ? { label: slotTz, iana: toIana(slotTz) } : { label: "W. Europe Standard Time", iana: "Europe/Berlin" };
-    const attendees = (b.attendees ?? []).filter((a) => a.emailAddress?.address);
+    const attendees = (b.attendees ?? []).filter((a) => a?.emailAddress?.address);
     const required = attendees.filter((a) => a.type !== "optional").map((a) => a.emailAddress!.address!);
     const emails = [...new Set([...(b.isOrganizerOptional ? [] : [ctx.backend.owner]), ...required])];
     const from = Math.min(...slotsIn.map((s) => s.start)), to = Math.max(...slotsIn.map((s) => s.end));

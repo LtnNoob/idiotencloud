@@ -3,7 +3,7 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import type { FastifyRequest } from "fastify";
 import { config } from "./config.js";
-import { Unauthorized } from "./errors.js";
+import { GraphError, Unauthorized } from "./errors.js";
 import { sessionEnded } from "./lib/sessions.js";
 
 const jwks = createRemoteJWKSet(new URL(`${config.oidc.issuer}/protocol/openid-connect/certs`), {
@@ -53,10 +53,49 @@ export function setAuthOverride(f: ((req: FastifyRequest) => Promise<Caller>) | 
 /** Ist eine Test-Anmeldung gesetzt? (Der Berechtigungs-Hook prüft dann auch ohne Authorization-Kopf.) */
 export const hasAuthOverride = () => override !== undefined;
 
-/** Access-Token prüfen (Signatur über JWKS, Issuer, Audience, Ablauf); wirft bei Fehlern. Auch für Tokens aus Benutzer-Sitzungen. */
+/**
+ * Token-Art (Claim typ, Keycloak: Bearer | Refresh | Offline | ID | Logout …): alles, was sich ausdrücklich als etwas
+ * anderes als ein Zugriffstoken ausweist, wird abgelehnt. Fehlt der Claim, entscheidet weiter die Audience – eine
+ * Positivprüfung (nur "Bearer"/"at+jwt") wäre für Keycloak-Einstellungen wie DPoP nicht belegt.
+ */
+const KEIN_ZUGRIFFSTOKEN = new Set(["refresh", "offline", "id", "logout", "serialized-id"]);
+export const tokenTypeOk = (claims: Record<string, unknown>) =>
+  typeof claims.typ !== "string" || !KEIN_ZUGRIFFSTOKEN.has(claims.typ.toLowerCase());
+
+/** Access-Token prüfen (Signatur über JWKS, Issuer, Audience, Ablauf, Token-Art); wirft bei Fehlern. Auch für Tokens aus Benutzer-Sitzungen. */
 export async function verifyAccessToken(token: string): Promise<JWTPayload & Record<string, unknown>> {
   const { payload } = await jwtVerify(token, jwks, { issuer: config.oidc.issuer, audience: config.oidc.audience, clockTolerance: 30 });
+  if (!tokenTypeOk(payload as Record<string, unknown>)) throw new Error(`Token-Art ${String(payload.typ)} ist kein Zugriffstoken`);
   return payload as JWTPayload & Record<string, unknown>;
+}
+
+// ---------------------------------------------------------------- Bindung an den Client (azp)
+// Jedes Benutzer-Token mit der Audience der Graph gilt für die gewöhnlichen Routen (Mail, Kalender, Dateien …) – auch
+// das eines selbst registrierten MCP-Clients oder des Connectors für claude.ai; dafür sind sie da. Routen, die mehr
+// können als das Postfach der Person (Befehle auf ihrem Rechner, Tunnel ins LAN, Zugangsdaten und Modell-Endpunkte des
+// Assistenten, weitere Mailkonten, Verzeichnis schreiben), verlangen zusätzlich, dass das Token von einem vertrauten
+// interaktiven Client ausgestellt wurde (Claim azp).
+//   GRAPH_TRUSTED_CLIENTS   Komma-Liste von Client-IDs; ohne Angabe die Clients, die Sitzungen übergeben dürfen
+//                           (WEB_OIDC_CLIENT_ID, dazu GRAPH_SESSION_EXTRA_CLIENT_ID, wenn gesetzt)
+
+/** Vertraute interaktive Clients (bei jedem Aufruf gelesen, damit Tests die Liste setzen können). */
+export function trustedClients(): Set<string> {
+  const raw = (process.env.GRAPH_TRUSTED_CLIENTS ?? "").trim();
+  const list = raw ? raw.split(",") : [config.sessions.webClientId, config.sessions.extraClientId];
+  return new Set(list.map((s) => s.trim()).filter(Boolean));
+}
+
+/** Wurde das Token des Aufrufers von einem vertrauten interaktiven Client ausgestellt? */
+export const fromTrustedClient = (c: Caller) => typeof c.claims?.azp === "string" && trustedClients().has(c.claims.azp);
+
+/**
+ * Für gefährliche Routen: Benutzer-Tokens nur von einem vertrauten interaktiven Client (sonst 403). Anwendungen
+ * (client_credentials) sind nicht betroffen – was sie dürfen, regeln ihre Rollen (lib/permissions.ts) bzw. die Sperre
+ * "nur delegiert" der jeweiligen Route.
+ */
+export function requireTrustedClient(c: Caller): void {
+  if (c.app || fromTrustedClient(c)) return;
+  throw new GraphError(403, "ErrorAccessDenied", "auth.clientNotTrusted");
 }
 
 export async function authenticate(req: FastifyRequest): Promise<Caller> {

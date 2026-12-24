@@ -59,13 +59,24 @@ export function encodeUidSet(uids: number[]): string {
   return out.join(",");
 }
 
-export function decodeUidSet(set: string): number[] {
+/** So viele UIDs rollt decodeUidSet höchstens aus (ein Ordner mit mehr Nachrichten ist nicht zu erwarten). */
+export const MAX_UID_SET = 2_000_000;
+
+/**
+ * UID-Menge ausrollen. Nur gültige Mengen (UIDs 1 … 2^32-1, Bereiche aufsteigend) und höchstens max UIDs – sonst
+ * RangeError: "1:4294967295" liefe sonst synchron bis zum Speicherüberlauf.
+ */
+export function decodeUidSet(set: string, max = MAX_UID_SET): number[] {
   const out: number[] = [];
   if (!set) return out;
   for (const part of set.split(",")) {
-    const [a, b] = part.split(":").map(Number);
-    if (b === undefined) out.push(a);
-    else for (let x = a; x <= b; x++) out.push(x);
+    const m = /^(\d{1,10})(?::(\d{1,10}))?$/.exec(part);
+    if (!m) throw new RangeError("UID-Menge ungültig");
+    const a = Number(m[1]);
+    const b = m[2] === undefined ? a : Number(m[2]);
+    if (a < 1 || b > 0xffffffff || b < a) throw new RangeError("UID-Menge ungültig");
+    if (out.length + (b - a + 1) > max) throw new RangeError("UID-Menge zu gross");
+    for (let x = a; x <= b; x++) out.push(x);
   }
   return out;
 }

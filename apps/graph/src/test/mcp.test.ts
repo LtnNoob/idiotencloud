@@ -214,3 +214,38 @@ test("Ausgaben ohne Geheimnisse: Tokens, Passwörter, Download-Adressen, JWTs ma
   const all = JSON.stringify(kit.logs);
   assert.ok(!all.includes(g) && !all.includes(d.access) && !all.includes(d.refresh), "keine Tokens im Log");
 });
+
+// Der MCP-Weg bietet nur an, was er soll, und reicht nirgends hin, wo ein Connector-Token nichts verloren hat.
+// (Freigabe auf dem Server für Werkzeuge mit Außenwirkung: mcp-freigabe.test.ts.)
+test("MCP bietet genau die vorgesehenen Werkzeuge an; das Freigabe-Werkzeug nur dem Zugang der Weiche", async () => {
+  const erwartet = ["get_profile", "list_external_mail_accounts", "list_mail_folders", "list_messages", "get_message", "create_draft", "send_draft", "send_mail", "reply_to_message", "list_events", "create_event", "list_contacts", "list_task_lists", "list_tasks", "create_task", "update_task", "list_files", "read_file", "search"].sort();
+  const d = await signedIn();
+  const namen = async (token: string, headers: Record<string, string> = {}) => {
+    const r = await app.inject({ method: "POST", url: "/mcp", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", ...headers }, payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+    assert.equal(r.statusCode, 200, r.body);
+    const data = r.body.includes("data:") ? r.body.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).filter(Boolean).pop()! : r.body;
+    return (JSON.parse(data).result.tools as { name: string }[]).map((t) => t.name).sort();
+  };
+  // Connector (azp eines MCP-Clients) und Oberfläche: dieselbe, feste Liste
+  // Benutzer-Tokens zusätzlich: Zustand eines Freigabe-Vorgangs abfragen (lesend)
+  const mitAbfrage = [...erwartet, "get_approval"].sort();
+  assert.deepEqual(await namen(kit.jwt({ ...kit.claims(d.access), azp: "idiotencloud-claude" })), mitAbfrage);
+  assert.deepEqual(await namen(d.access), mitAbfrage);
+  // Zugang der Weiche: Freigabe-Werkzeug nur mit Kennung der Unterhaltung
+  const g = await grants.issueGrant(kit.A, d.sid);
+  assert.deepEqual(await namen(g), erwartet);
+  assert.deepEqual(await namen(g, { "x-igraph-conversation": "ses_abc" }), [...erwartet, "request_approval"].sort());
+  assert.deepEqual(await namen(d.access, { "x-igraph-conversation": "ses_abc" }), mitAbfrage, "ein Benutzer-Token bekommt es auch mit dem Kopf nicht");
+});
+
+test("MCP-Werkzeuge reichen nur an die gewöhnlichen Routen (Postfach, Kalender, Kontakte, Aufgaben, Laufwerk, Suche)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const src = readFileSync(fileURLToPath(new URL("../../src/mcp/tools.ts", import.meta.url)), "utf8");
+  const pfade = [...new Set([...src.matchAll(/["`](\/v1\.0\/[^"`?$]*)/g)].map((m) => m[1]))];
+  assert.ok(pfade.length >= 10, `nur ${pfade.length} Pfade gefunden – Muster prüfen`);
+  const erlaubt = /^\/v1\.0\/(me$|me\/(externalMailAccounts|mailFolders|messages|sendMail|calendarView|events|contacts|todo\/lists|drive\/(root|items))(\/|:|$)|search\/query$)/;
+  for (const p of pfade) assert.match(p, erlaubt, p);
+  // nichts davon führt zu Rechnern, Tunnel, Assistent, Verzeichnis oder Verwaltung
+  assert.ok(!/companion|tunnel|copilot|\/users|\/groups|directory|admin|internal|subscriptions/i.test(src.replace(/\/\/.*$/gm, "")), "unerwarteter Pfad in mcp/tools.ts");
+});

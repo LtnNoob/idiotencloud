@@ -6,11 +6,14 @@ import { PassThrough, type Readable } from "node:stream";
 import { MailParser } from "mailparser";
 import type { Caller } from "../auth.js";
 import { config } from "../config.js";
-import { BadRequest, GraphError, NotFound, sendError } from "../errors.js";
+import { BadRequest, GraphError, NotFound, Unauthorized, sendError } from "../errors.js";
+import { sessionEnded } from "../lib/sessions.js";
 import { parseOData, pick, type ODataQuery } from "../lib/odata.js";
 import { registerSearchProvider, type SearchProvider } from "../lib/search.js";
 import { notifyChange } from "../lib/subscriptions.js";
+import { signToken, verifyToken } from "../lib/tokensign.js";
 import { andCriteria, kqlToCriteria, summarize } from "../mail/kql.js";
+import { stripTags } from "../mail/html.js";
 import {
   MAX_FRAGMENT, MAX_UPLOAD, MIN_UPLOAD, createUploadSession, dropUploadSession, getUploadSession, readUpload,
   withSessionLock, writeFragment, type MailUploadSession,
@@ -119,6 +122,12 @@ function makeCtx(req: FastifyRequest, caller: Caller, mb: MailBackend, mailbox: 
   return { req, caller, mb, mailbox, owner, external, shared, scope, cleanup: [], changes: [] };
 }
 
+/**
+ * Schlüssel für den Zwischenspeicher "bekannte Personen" (mail/inference.ts). Im freigegebenen Postfach je Aufrufer:
+ * sonst erführe ein Berechtigter über die Einordnung, wen ein anderer kennt, und könnte dessen Einordnung verstellen.
+ */
+const knownKey = (x: Ctx) => (x.shared ? `${x.scope}\0${x.caller.id}` : x.scope);
+
 /** Fremdes Konto des Aufrufers laden; nur die Person selbst (ownerOnly), ein fremdes/fehlendes Konto ist 404. */
 async function externalAccountOf(caller: Caller, accountId: string): Promise<ExternalAccount> {
   ownerOnly(caller);
@@ -200,9 +209,14 @@ function odata(req: FastifyRequest): ODataQuery {
 
 function prefer(req: FastifyRequest): { text: boolean; maxPageSize?: number } {
   const h = String(req.headers.prefer ?? "");
-  const m = /odata\.maxpagesize=(\d+)/i.exec(h);
-  return { text: /outlook\.body-content-type\s*=\s*"?text"?/i.test(h), maxPageSize: m ? Number(m[1]) : undefined };
+  const m = /odata\.maxpagesize=(\d{1,9})/i.exec(h);
+  // gedeckelt wie $top (lib/odata.ts): "Prefer: odata.maxpagesize=100000000" lüde sonst das ganze Postfach in eine Antwort
+  return { text: /outlook\.body-content-type\s*=\s*"?text"?/i.test(h), maxPageSize: m ? Math.min(Math.max(Number(m[1]), 1), MAX_PAGE_SIZE) : undefined };
 }
+/** Höchste Seitengrösse (wie die Obergrenze von $top) */
+const MAX_PAGE_SIZE = 1000;
+/** So viele Treffer werden für ein $orderby auf einem Nicht-Datumsfeld höchstens geladen und im Speicher sortiert. */
+const MAX_SORT_HITS = 1000;
 
 function linkWith(req: FastifyRequest, set: Record<string, string | undefined>): string {
   const u = new URL(req.url, "http://x");
@@ -420,7 +434,15 @@ function pipeToReply(reply: FastifyReply, src: Readable, contentType: string): P
   });
 }
 
-interface StreamedAttachment { content: Readable; contentType?: string; release(): void }
+interface StreamedAttachment { content: Readable; contentType?: string; filename?: string; release(): void }
+
+/** Content-Disposition: attachment mit sauber kodiertem Dateinamen (ASCII-Ersatz + RFC 5987 für alles andere). */
+export function attachmentDisposition(name: string | undefined): string {
+  const n = (name ?? "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 200) || "attachment";
+  const ascii = n.replace(/[^\x20-\x7e]|["\\/;%]/g, "_");
+  const star = encodeURIComponent(n).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${star}`;
+}
 
 /**
  * Anhang Nr. index als Datenstrom: die Rohmail läuft stückweise durch den MIME-Zerleger, nur der gesuchte
@@ -445,7 +467,9 @@ function streamAttachment(reply: FastifyReply, src: Readable, index: number): Pr
       const out = new PassThrough();
       d.content.pipe(out);
       reply.raw.once("close", () => { if (!src.readableEnded) src.destroy(); settle(() => resolve(reply)); });
-      reply.type(d.contentType || "application/octet-stream").send(out);
+      // Typ und Inhalt stammen vom Absender der Mail: nie im Ursprung der Graph darstellen, immer als Download
+      // (nosniff setzt app.ts für alle Antworten)
+      reply.header("content-disposition", attachmentDisposition(d.filename)).type(d.contentType || "application/octet-stream").send(out);
     });
     parser.once("end", () => settle(() => (sent ? resolve(reply) : reject(NotFound("mail.attachmentNotFound")))));
     parser.once("error", (e: Error) => settle(() => (sent ? resolve(reply) : reject(e))));
@@ -495,7 +519,7 @@ async function buildKnown(x: Ctx, owner: string): Promise<Map<string, Known>> {
     x.req.log.warn({ err: (e as Error).message, postfach: owner }, "Relevant: Kontakte nicht lesbar");
   }
   known.set(owner, { reason: "self" });
-  storeKnown(x.scope, known, ok);
+  storeKnown(knownKey(x), known, ok);
   x.req.log.info({ postfach: owner, bekannte: known.size, vollstaendig: ok }, "Relevant: bekannte Personen geladen");
   return known;
 }
@@ -505,7 +529,7 @@ async function ensureInference(x: Ctx): Promise<InferenceCtx> {
   const owner = x.mb.address.toLowerCase();
   // Ablage je Postfach (x.scope): ein fremdes Konto mit derselben Adresse teilt nichts mit einem anderen Postfach
   const overrides = await loadOverrides(x.scope);
-  const known = cachedKnown(x.scope) ?? (await buildKnown(x, owner));
+  const known = cachedKnown(knownKey(x)) ?? (await buildKnown(x, owner));
   return (x.inference = { owner, overrides, known });
 }
 
@@ -617,7 +641,9 @@ async function listMessages(x: Ctx, folderId?: string) {
     hits = hits.slice(q.skip, q.skip + top);
     pageItems = await fetchHits(hits);
   } else {
-    // anderes Sortierfeld: alle Treffer laden und im Speicher sortieren
+    // anderes Sortierfeld: alle Treffer laden und im Speicher sortieren – nur bis zu einer Obergrenze, sonst lädt eine
+    // einzige Anfrage jede Nachricht des Postfachs
+    if (hits.length > MAX_SORT_HITS) throw new GraphError(400, "InefficientFilter", "mail.orderByTooMany", { field: order.field, max: MAX_SORT_HITS });
     const all = await fetchHits(hits);
     const val = (o: Record<string, unknown>): string => { const v = getPath(o, order.field); return typeof v === "number" ? v.toFixed(6).padStart(30, "0") : String(v ?? "").toLowerCase(); };
     all.sort((a, b) => { const va = val(a), vb = val(b); return (va < vb ? -1 : va > vb ? 1 : 0) * (order.desc ? -1 : 1); });
@@ -773,7 +799,7 @@ async function sendComposed(x: Ctx, input: GraphMessageInput, opts: { messageId:
   const common = { from, messageId: opts.messageId, date, inReplyTo: opts.inReplyTo, references: opts.references, extraAttachments: opts.extra };
   const wire = await compose(input, { ...common, keepBcc: false });
   await x.mb.send(wire, { from: from.address, to });
-  noteRecipients(x.scope, to); // gilt sofort als "schon geschrieben" (Relevant)
+  noteRecipients(knownKey(x), to); // gilt sofort als "schon geschrieben" (Relevant)
   // fremde Konten, deren Anbieter per SMTP Gesendetes selbst ablegt (Gmail): keine zweite Kopie
   if (opts.save && x.external?.saveToSentItems !== false) {
     // die Mail ist raus: ein Fehler beim Ablegen darf nicht zu 502 und damit zu einem zweiten Versand führen
@@ -923,9 +949,11 @@ async function startUploadSession(x: Ctx, reply: FastifyReply) {
   if (item.size > MAX_UPLOAD) throw new GraphError(400, "ErrorAttachmentSizeLimitExceeded", "mail.attachmentTooLarge");
   const id = params(x.req).messageId;
   const loc = await locate(x, id);
-  const { token: _t, claims: _c, ...caller } = x.caller;
+  const { token: _t, claims, ...caller } = x.caller;
   const s = await createUploadSession({
     caller,
+    sid: typeof claims.sid === "string" && claims.sid ? claims.sid : undefined,
+    iat: typeof claims.iat === "number" ? claims.iat : undefined,
     mailbox: x.mailbox,
     owner: x.owner,
     external: x.external?.id,
@@ -964,6 +992,13 @@ async function uploadFragment(req: FastifyRequest, reply: FastifyReply) {
   }
   return withSessionLock(sid, async () => {
     const s = await getUploadSession(sid);
+    // Die vorab berechtigte URL gilt bis zu 24 h – aber nicht über das Ende der Anmeldung hinaus, mit der sie entstand
+    // (abgemeldet, Back-Channel-Logout, überall abgemeldet): dann ist die Sitzung weg wie ein abgelaufenes Token.
+    if (!s.caller.app && (await sessionEnded({ sub: s.caller.id, sid: s.sid, iat: s.iat }))) {
+      await dropUploadSession(sid);
+      req.log.info({ benutzer: s.caller.id, grund: "anmeldung beendet" }, "Anhang-Upload-Sitzung verworfen");
+      throw Unauthorized("auth.sessionEnded");
+    }
     const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(req.headers["content-range"] ?? "").trim());
     if (!cr) throw BadRequest("upload.contentRangeInvalid");
     const [start, end, total] = [Number(cr[1]), Number(cr[2]), Number(cr[3])];
@@ -1016,6 +1051,11 @@ async function uploadFragment(req: FastifyRequest, reply: FastifyReply) {
 interface DeltaState { v: number; m: number | null; s: string }
 interface SkipState { p: DeltaState | null; o: number; t: DeltaState }
 
+const isDeltaState = (v: unknown): v is DeltaState => {
+  const d = v as DeltaState | null;
+  return !!d && typeof d === "object" && Number.isSafeInteger(d.v) && (d.m === null || (typeof d.m === "number" && Number.isFinite(d.m))) && typeof d.s === "string";
+};
+
 async function delta(x: Ctx) {
   const q = odata(x.req);
   const pf = prefer(x.req);
@@ -1025,19 +1065,28 @@ async function delta(x: Ctx) {
   let prev: DeltaState | null = null;
   let offset = 0;
   let target: DeltaState | undefined;
+  // Token sind signiert und an Postfach + Ordner gebunden (lib/tokensign.ts): der Zustand darin stammt von hier.
+  // Unsignierte (aus der Zeit davor), fremde oder veränderte Token gelten als abgelaufener Stand – der Client gleicht neu ab.
+  const zweck = `mail.delta\0${x.scope}\0${f.path}`;
+  const expired = () => new GraphError(410, "SyncStateNotFound", "mail.syncStateExpired");
+  const open = <T>(token: unknown): T => {
+    const payload = typeof token === "string" ? verifyToken(zweck, token) : undefined;
+    const v = payload === undefined ? undefined : decodeToken<T>(payload);
+    if (v === undefined || v === null || typeof v !== "object") throw expired();
+    return v;
+  };
   if (qs.$deltatoken) {
-    prev = decodeToken<DeltaState>(qs.$deltatoken) ?? null;
-    if (!prev) throw BadRequest("request.invalidValue", { name: "$deltatoken" });
+    prev = open<DeltaState>(qs.$deltatoken);
+    if (!isDeltaState(prev)) throw expired();
   } else if (qs.$skiptoken) {
-    const s = decodeToken<SkipState>(qs.$skiptoken);
-    if (!s) throw BadRequest("request.invalidValue", { name: "$skiptoken" });
+    const s = open<SkipState>(qs.$skiptoken);
+    if ((s.p !== null && !isDeltaState(s.p)) || !isDeltaState(s.t) || !Number.isSafeInteger(s.o) || s.o < 0) throw expired();
     prev = s.p;
     offset = s.o;
     target = s.t;
   }
   const st = await x.mb.status(f.path);
-  if (prev && prev.v !== st.uidValidity)
-    throw new GraphError(410, "SyncStateNotFound", "mail.syncStateExpired");
+  if (prev && prev.v !== st.uidValidity) throw expired();
   const present = (await x.mb.search(f.path, { all: true })).map((h) => h.uid).sort((a, b) => a - b);
   target ??= { v: st.uidValidity, m: st.highestModseq ?? null, s: encodeUidSet(present) };
 
@@ -1045,7 +1094,13 @@ async function delta(x: Ctx) {
   let vanished: number[] = [];
   if (!prev) changed = present;
   else {
-    const known = new Set(decodeUidSet(prev.s));
+    let knownUids: number[];
+    try {
+      knownUids = decodeUidSet(prev.s);
+    } catch {
+      throw expired();
+    }
+    const known = new Set(knownUids);
     const presentSet = new Set(present);
     const fresh = present.filter((u) => !known.has(u));
     const mod = prev.m !== null && st.highestModseq !== undefined ? await x.mb.changedSince(f.path, prev.m) : present;
@@ -1065,12 +1120,12 @@ async function delta(x: Ctx) {
   const out: Record<string, unknown> = { "@odata.context": ctxUrl(x, `mailFolders('${fid}')/messages/$delta`) };
   if (offset + size < changed.length) {
     out.value = value;
-    out["@odata.nextLink"] = linkWith(x.req, { $deltatoken: undefined, $skiptoken: encodeToken({ p: prev, o: offset + size, t: target } satisfies SkipState) });
+    out["@odata.nextLink"] = linkWith(x.req, { $deltatoken: undefined, $skiptoken: signToken(zweck, encodeToken({ p: prev, o: offset + size, t: target } satisfies SkipState)) });
   } else {
     for (const uid of vanished)
       value.push({ "@odata.type": "#microsoft.graph.message", id: encodeMessageId(f.path, st.uidValidity, uid), "@removed": { reason: "deleted" } });
     out.value = value;
-    out["@odata.deltaLink"] = linkWith(x.req, { $skiptoken: undefined, $deltatoken: encodeToken(target) });
+    out["@odata.deltaLink"] = linkWith(x.req, { $skiptoken: undefined, $deltatoken: signToken(zweck, encodeToken(target)) });
   }
   return out;
 }
@@ -1296,6 +1351,8 @@ export async function mailRoutes(app: FastifyInstance) {
       method: ["PUT", "GET", "DELETE"],
       url: "/v1.0/attachmentSessions/:sid",
       schema: { summary: "Upload a fragment to an attachment upload session (pre-authorized, no token)", tags: ["Mail"] },
+      // unbekannte/abgelaufene Sitzung ablehnen (404), bevor der Körper gelesen wird
+      onRequest: async (req) => { await getUploadSession(params(req).sid); },
       handler: (req, reply) => uploadFragment(req, reply),
     });
   });
@@ -1615,6 +1672,9 @@ export async function mailRoutes(app: FastifyInstance) {
 // ---------------------------------------------------------------- Suche (search/query, entityType message)
 const SEARCH_DROP = new Set(["body", "toRecipients", "ccRecipients", "bccRecipients", "flag", "categories", "@odata.etag", "changeKey", "isDeliveryReceiptRequested", "isReadReceiptRequested", "internetMessageHeaders"]);
 
+/** So viel vom Körper eines Treffers wird für die Vorschau (summary) betrachtet. */
+const SUMMARY_SOURCE_MAX = 200_000;
+
 /** Treffer über alle Ordner, neueste zuerst (wie Graph bei Nachrichten). */
 async function searchMail(x: Ctx, query: string, from: number, size: number, fields?: string[]) {
   const { criteria, terms } = kqlToCriteria(query);
@@ -1632,7 +1692,8 @@ async function searchMail(x: Ctx, query: string, from: number, size: number, fie
   for (const [i, h] of page.entries()) {
     const msg = await renderAt(x, h.path, h.uidValidity, h.uid, undefined, false);
     const body = (msg.body as { content?: string } | undefined)?.content ?? "";
-    const text = String(msg.subject ?? "") + " " + body.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ");
+    // nur für die Vorschau: Anfang des Körpers genügt, Tags linear entfernen (mail/html.ts)
+    const text = String(msg.subject ?? "") + " " + stripTags(body.slice(0, SUMMARY_SOURCE_MAX), " ", true).replace(/&nbsp;/g, " ");
     const resource: Record<string, unknown> = { "@odata.type": "#microsoft.graph.message" };
     for (const [k, v] of Object.entries(msg)) if (!SEARCH_DROP.has(k) && (!fields?.length || fields.includes(k) || k === "id")) resource[k] = v;
     out.push({

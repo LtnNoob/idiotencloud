@@ -3,6 +3,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   dispatch, getDrive, getMyDrive, listDrives, monitorStatus, searchDrive, uploadFragment, type DriveSelector,
 } from "../files/drive.js";
+import { getSession } from "../files/state.js";
+import { NotFound } from "../errors.js";
 import { registerSearchProvider, type SearchProvider } from "../lib/search.js";
 
 const ANY = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -41,6 +43,10 @@ export async function filesRoutes(app: FastifyInstance) {
     method: ["PUT", "GET", "DELETE"],
     url: "/v1.0/uploadSessions/:sid",
     schema: { summary: "Upload a fragment to an upload session", tags: ["Files"] },
+    // unbekannte/abgelaufene Sitzung ablehnen, bevor der Körper (bis 260 MB) gelesen wird
+    onRequest: async (req) => {
+      if (!(await getSession(p(req).sid))) throw NotFound("upload.sessionUnknown");
+    },
     handler: (req, reply) => uploadFragment(req, reply, p(req).sid),
   });
   app.get("/v1.0/monitor/:mid", { schema: { summary: "Get the status of a copy operation", tags: ["Files"] } }, async (req) => monitorStatus(p(req).mid));

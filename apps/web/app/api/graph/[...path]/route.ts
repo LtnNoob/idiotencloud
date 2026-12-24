@@ -5,6 +5,7 @@ import { serverConfig } from "@/lib/server/config";
 import { needsRefresh, OidcError, refreshSession } from "@/lib/server/oidc";
 import { clearSession, getSession, writeSession } from "@/lib/server/session";
 import { resolveLocale } from "@/i18n/request";
+import { allowedDestination, allowedPath } from "@/lib/server/graph-guard";
 
 /** Pseudo-Sprachen (en-XA, ar-XB) sprechen gegenüber der Graph Englisch. */
 const graphLanguage = (locale: string) => (/-X[AB]$/.test(locale) ? "en" : locale);
@@ -31,6 +32,8 @@ function sameOrigin(req: Request): boolean {
 async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
   if (!sameOrigin(req)) return graphError(403, "Authorization_RequestDenied", "Anfrage von fremdem Ursprung abgelehnt.");
   const { path } = await ctx.params;
+  if (!allowedPath(path)) return graphError(404, "itemNotFound", "Nicht gefunden.");
+  if (!allowedDestination(req, path)) return graphError(403, "Authorization_RequestDenied", "Diese Adresse lässt sich nicht einbetten.");
   let s = await getSession();
   if (!s) return graphError(401, "sessionExpired", "Nicht angemeldet.");
   const store = await cookies();

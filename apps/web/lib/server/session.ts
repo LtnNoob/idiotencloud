@@ -3,6 +3,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { serverConfig } from "./config";
+import { sessionCookie } from "@/lib/betrieb";
 import { seal, unseal } from "./seal";
 
 export interface SessionUser {
@@ -31,7 +32,9 @@ export interface Session {
   cl?: "test";
 }
 
-const NAME = "ic_s";
+const NAME = sessionCookie();
+/** Name vor dem Präfix "__Host-": wird beim Abmelden mit entfernt */
+const OLD_NAME = "ic_s";
 const PURPOSE = "session";
 const CHUNK = 3800;
 const MAX_CHUNKS = 6;
@@ -84,7 +87,7 @@ export function writeSession(store: CookieStore, s: Session) {
 }
 
 export function clearSession(store: CookieStore) {
-  for (let i = 0; i < MAX_CHUNKS; i++) if (store.get(`${NAME}.${i}`)) store.set(`${NAME}.${i}`, "", cookieOptions(0));
+  for (const n of new Set([NAME, OLD_NAME])) for (let i = 0; i < MAX_CHUNKS; i++) if (store.get(`${n}.${i}`)) store.set(`${n}.${i}`, "", cookieOptions(0));
 }
 
 /** Nur Vorhandensein (für proxy.ts, ohne Entschlüsselung). */

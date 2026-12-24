@@ -178,7 +178,7 @@ export function OpenCodeSettingsView() {
       const body = def.kind === "endpoint"
         ? { baseURL: form.baseURL, models: form.models.split(/[,\s]+/).filter(Boolean), label: form.label || undefined, ...(form.apiKey ? { apiKey: form.apiKey } : {}) }
         : { apiKey: form.apiKey, label: form.label || undefined };
-      await graph(`/copilot/providers/${def.id}`, { method: "PUT", body });
+      await graph(`/copilot/providers/${encodeURIComponent(def.id)}`, { method: "PUT", body });
       setSaved(t("saved", { provider: def.kind === "endpoint" ? form.label || t("ownModel") : def.name }));
       setForm(null);
       await Promise.all([revalidate("/copilot/providers"), revalidate("/copilot/models"), revalidate("/copilot/status")]);
@@ -188,7 +188,7 @@ export function OpenCodeSettingsView() {
     if (!window.confirm(t("removeConfirm", { name: p.name }))) return;
     setError(null);
     try {
-      await graph(`/copilot/providers/${p.id}`, { method: "DELETE" });
+      await graph(`/copilot/providers/${encodeURIComponent(p.id)}`, { method: "DELETE" });
       await Promise.all([revalidate("/copilot/providers"), revalidate("/copilot/models"), revalidate("/copilot/settings"), revalidate("/copilot/status")]);
     } catch (e) { setError(e); }
   }

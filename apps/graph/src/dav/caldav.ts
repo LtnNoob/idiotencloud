@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { GraphError, NotFound, Upstream } from "../errors.js";
 import type { DavAccess } from "../lib/services.js";
 import type { BusyPeriod, BusyStatus, CollectionKind, DavBackend, DavCollection, DavObject, FreeBusyResult, ListOptions, SyncResult } from "./backend.js";
-import { parse, props, type Comp } from "./ical.js";
+import { isMailAddress, parse, props, type Comp } from "./ical.js";
 import { parseIcalTime } from "./recurrence.js";
 import { icalUtc } from "./tz.js";
 
@@ -51,17 +51,45 @@ export class CalDavBackend implements DavBackend {
     this.auth = "Basic " + Buffer.from(`${access.user}:${access.pass}`).toString("base64");
   }
 
-  private url(path: string) {
-    return new URL(path, this.access.baseUrl.endsWith("/") ? this.access.baseUrl : this.access.baseUrl + "/").toString();
+  private base() {
+    return new URL(this.access.baseUrl.endsWith("/") ? this.access.baseUrl : this.access.baseUrl + "/");
   }
 
+  /**
+   * Adresse unterhalb der DAV-Wurzel des Postfachs. Jede Anfrage trägt das App-Passwort, darum letzte Schicht für
+   * jeden Aufrufer: nur relative Pfade, kein Schema, kein führendes "/", kein Backslash, keine Steuerzeichen, kein
+   * "?"/"#", kein "." oder ".." (auch kodiert), kein kodierter Schrägstrich – und das Ergebnis muss Herkunft UND
+   * Pfad-Präfix der Basis haben. Sonst 404, ohne dass eine Anfrage das Haus verlässt.
+   */
+  private url(path: string) {
+    const base = this.base();
+    const bad =
+      typeof path !== "string" ||
+      /[\u0000-\u001f\u007f\\?#]/.test(path) ||
+      path.startsWith("/") ||
+      /^[a-z][a-z0-9+.\-]*:/i.test(path.trim()) ||
+      /%(2f|5c)/i.test(path) ||
+      path.split("/").some((seg) => /^(\.|%2e){1,2}$/i.test(seg));
+    if (bad) throw NotFound();
+    const u = new URL(path, base);
+    if (u.origin !== base.origin || !u.pathname.startsWith(base.pathname) || u.username || u.password) throw NotFound();
+    return u.toString();
+  }
+  private objectUrl(path: string, name: string) {
+    if (!name || name === "." || name === "..") throw NotFound();
+    return `${path}/${encodeURIComponent(name)}`;
+  }
+
+  /** Alle Abrufe ohne Folgen von Umleitungen: eine Umleitung trüge das App-Passwort zu einem fremden Ziel. */
   private async req(method: string, path: string, opts: { body?: string; headers?: Record<string, string>; ok?: number[] } = {}) {
+    const url = this.url(path);
     let r: Response;
     try {
-      r = await fetch(this.url(path), {
+      r = await fetch(url, {
         method,
         headers: { authorization: this.auth, ...(opts.body ? { "content-type": 'application/xml; charset="utf-8"' } : {}), ...opts.headers },
         body: opts.body,
+        redirect: "manual",
       });
     } catch (e) {
       throw Upstream("SOGo", (e as Error).message);
@@ -171,7 +199,7 @@ export class CalDavBackend implements DavBackend {
 
   async getObject(path: string, name: string) {
     try {
-      const r = await this.req("GET", `${path}/${encodeURIComponent(name)}`, { ok: [200] });
+      const r = await this.req("GET", this.objectUrl(path, name), { ok: [200] });
       return { name, etag: r.headers.get("etag") ?? "", data: await r.text() };
     } catch (e) {
       if (e instanceof GraphError && e.status === 404) return undefined;
@@ -188,7 +216,7 @@ export class CalDavBackend implements DavBackend {
       // SOGo überschreibt trotz If-None-Match – darum vorher selbst prüfen
       if (await this.getObject(path, name)) throw new GraphError(412, "ErrorIrresolvableConflict", "dav.alreadyExists");
     } else if (etag) headers["if-match"] = etag;
-    const r = await fetch(this.url(`${path}/${encodeURIComponent(name)}`), { method: "PUT", headers: { authorization: this.auth, ...headers }, body: data }).catch((e: Error) => {
+    const r = await fetch(this.url(this.objectUrl(path, name)), { method: "PUT", headers: { authorization: this.auth, ...headers }, body: data, redirect: "manual" }).catch((e: Error) => {
       throw Upstream("SOGo", e.message);
     });
     if (r.status === 412) throw new GraphError(412, "ErrorIrresolvableConflict", "dav.changedMeanwhile");
@@ -204,7 +232,7 @@ export class CalDavBackend implements DavBackend {
       if (!cur) throw NotFound();
       if (normEtag(cur.etag) !== normEtag(etag)) throw new GraphError(412, "ErrorIrresolvableConflict", "dav.changedMeanwhile");
     }
-    await this.req("DELETE", `${path}/${encodeURIComponent(name)}`, { headers: etag ? { "if-match": etag } : {} });
+    await this.req("DELETE", this.objectUrl(path, name), { headers: etag ? { "if-match": etag } : {} });
   }
 
   async sync(path: string, token?: string): Promise<SyncResult> {
@@ -223,8 +251,24 @@ export class CalDavBackend implements DavBackend {
     const body = `<?xml version="1.0"?><d:propfind ${NS}><d:prop><c:schedule-outbox-URL/></d:prop></d:propfind>`;
     const r = await this.req("PROPFIND", "", { body, headers: { depth: "0" } });
     const href = tag(tag(stripNs(await r.text()), "schedule-outbox-URL") ?? "", "href");
-    this.outbox = href ? xmlUnesc(href.trim()) : "Calendar/personal/";
+    this.outbox = (href ? this.relativeToBase(xmlUnesc(href.trim())) : undefined) ?? "Calendar/personal/";
     return this.outbox;
+  }
+
+  /**
+   * href aus einer Server-Antwort als Pfad relativ zur DAV-Wurzel; undefined, wenn er nicht darunter liegt (andere
+   * Herkunft, anderer Pfad). Vergleich dekodiert und ohne Groß-/Kleinschreibung ("%40" gegen "@" im Postfachnamen).
+   */
+  private relativeToBase(href: string): string | undefined {
+    try {
+      const base = this.base();
+      const u = new URL(href, base);
+      if (u.origin !== base.origin) return undefined;
+      const b = decodeURIComponent(base.pathname), p = decodeURIComponent(u.pathname);
+      return p.toLowerCase().startsWith(b.toLowerCase()) ? p.slice(b.length) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -232,19 +276,23 @@ export class CalDavBackend implements DavBackend {
    * in einer Anfrage, unbekannte Postfächer melden "3.7 Invalid Calendar User". Fällt auf freebusy.ifb zurück,
    * wenn die Outbox nicht erreichbar ist (dann nur −7/+7 Tage um heute).
    */
-  async freeBusy(emails: string[], start: number, end: number) {
+  async freeBusy(all: string[], start: number, end: number) {
     const out: Record<string, FreeBusyResult> = {};
+    // Adressen landen roh in iCalendar-Zeilen, Köpfen und (Rückfall) im Pfad: nur echte Adressen durchlassen
+    const emails = all.filter((e) => isMailAddress(e));
+    for (const e of all) if (!isMailAddress(e)) out[String(e)] = { error: "ungültige Adresse" };
     if (!emails.length) return out;
+    const owner = this.owner.replace(/[\u0000-\u001f\u007f]/g, "");
     const ics = [
       "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//IdiotenCloud//Graph//DE", "METHOD:REQUEST", "BEGIN:VFREEBUSY",
       `UID:${randomUUID()}`, `DTSTAMP:${icalUtc(Date.now())}`, `DTSTART:${icalUtc(start)}`, `DTEND:${icalUtc(end)}`,
-      `ORGANIZER:mailto:${this.owner}`, ...emails.map((e) => `ATTENDEE:mailto:${e}`), "END:VFREEBUSY", "END:VCALENDAR", "",
+      `ORGANIZER:mailto:${owner}`, ...emails.map((e) => `ATTENDEE:mailto:${e}`), "END:VFREEBUSY", "END:VCALENDAR", "",
     ].join("\r\n");
     let xml: string | undefined;
     try {
       const r = await this.req("POST", await this.outboxPath(), {
         body: ics,
-        headers: { "content-type": "text/calendar; charset=utf-8", originator: `mailto:${this.owner}`, recipient: emails.map((e) => `mailto:${e}`).join(", ") },
+        headers: { "content-type": "text/calendar; charset=utf-8", originator: `mailto:${owner}`, recipient: emails.map((e) => `mailto:${e}`).join(", ") },
         ok: [200],
       });
       xml = await r.text();
@@ -269,7 +317,7 @@ export class CalDavBackend implements DavBackend {
     await Promise.all(
       emails.map(async (e) => {
         try {
-          const r = await fetch(new URL(`${encodeURIComponent(e)}/freebusy.ifb`, root), { headers: { authorization: this.auth } });
+          const r = await fetch(new URL(`${encodeURIComponent(e)}/freebusy.ifb`, root), { headers: { authorization: this.auth }, redirect: "manual" });
           if (!r.ok) { out[e] = { error: `HTTP ${r.status}` }; return; }
           out[e] = { busy: busyFrom(parse(await r.text()), start, end) };
         } catch (err) {

@@ -70,3 +70,53 @@ test("/me/people: Kalender nicht lesbar -> Personen aus Mail und Kontakten", asy
   assert.equal(r.statusCode, 200);
   assert.deepEqual(r.json().value.map((p: { userPrincipalName: string }) => p.userPrincipalName), ["kai@example.org", "anna@example.org"]);
 });
+
+// ---------- Sicherheit: fremde Personenliste, vergifteter Zwischenspeicher
+test("/users/{id}/people: ein anderer Benutzer bekommt die Liste nicht – auch nicht aus dem Zwischenspeicher", async () => {
+  mail.put("Sent", "From: alex@wolke.example\nTo: Anna Alt <anna@example.org>\nSubject: geheim\n\nx\n", ["\\Seen"], daysAgo(1));
+  const eigene = await app.inject({ method: "GET", url: "/v1.0/me/people" });
+  assert.equal(eigene.statusCode, 200);
+  assert.ok(eigene.json().value.length > 0);
+  // Angreifer: anderer angemeldeter Benutzer, innerhalb der fünf Minuten
+  const boese = { id: "u2", username: "mallory", email: "mallory@wolke.example", name: "Mallory", groups: [], scopes: [], token: "t", claims: {} };
+  let backendCalls = 0;
+  setMailTestHooks({ auth: async () => boese, backend: async () => { backendCalls++; return mail; }, contacts: async () => { backendCalls++; return contacts; } });
+  for (const id of ["alex@wolke.example", "ALEX@wolke.example", "alex", "u1"]) {
+    const r = await app.inject({ method: "GET", url: `/v1.0/users/${encodeURIComponent(id)}/people` });
+    assert.equal(r.statusCode, 403, `${id}: ${r.body}`);
+    assert.equal(r.json().error.code, "ErrorAccessDenied");
+    assert.ok(!r.body.includes("anna@example.org"));
+  }
+  assert.equal(backendCalls, 0, "abgelehnt vor jedem Zugriff");
+  // der Angreifer sieht unter /me nur seine eigene Liste, nicht den Eintrag des Opfers
+  const selbst = await app.inject({ method: "GET", url: "/v1.0/users/mallory@wolke.example/people" });
+  assert.equal(selbst.statusCode, 200, selbst.body);
+  // das Opfer selbst kommt über seine eigene Adresse weiter an seine Liste
+  setMailTestHooks({ auth: async () => caller, backend: async () => mail, contacts: async () => contacts });
+  const ich = await app.inject({ method: "GET", url: "/v1.0/users/alex@wolke.example/people" });
+  assert.equal(ich.statusCode, 200, ich.body);
+  assert.ok(ich.body.includes("anna@example.org"));
+});
+
+test("/users/{id}/people: Anwendung nur mit People.Read.All", async () => {
+  const anwendung = (roles: string[]) => ({ id: "app1", username: "service-account-x", groups: [], scopes: [], token: "t", claims: {}, app: { clientId: "x", roles } });
+  setMailTestHooks({ auth: async () => anwendung(["Mail.Read", "Calendars.Read"]), backend: async () => mail, contacts: async () => contacts });
+  assert.equal((await app.inject({ method: "GET", url: "/v1.0/users/alex@wolke.example/people" })).statusCode, 403);
+  setMailTestHooks({ auth: async () => anwendung(["People.Read.All"]), backend: async () => mail, contacts: async () => contacts });
+  assert.equal((await app.inject({ method: "GET", url: "/v1.0/users/alex@wolke.example/people" })).statusCode, 200);
+  assert.equal((await app.inject({ method: "GET", url: "/v1.0/me/people" })).statusCode, 400);
+});
+
+test("/me/people: sind alle Quellen gestört, wird die leere Liste nicht gemerkt", async () => {
+  mail.put("Sent", "From: alex@wolke.example\nTo: anna@example.org\nSubject: x\n\nx\n", ["\\Seen"], daysAgo(1));
+  const heil = dav.listCollections.bind(dav);
+  dav.listCollections = async () => { throw new Error("CalDAV weg"); };
+  setMailTestHooks({ auth: async () => caller, backend: async () => { throw new Error("IMAP weg"); }, contacts: async () => { throw new Error("Kontakte weg"); } });
+  const leer = await app.inject({ method: "GET", url: "/v1.0/me/people" });
+  assert.equal(leer.statusCode, 200);
+  assert.deepEqual(leer.json().value, []);
+  dav.listCollections = heil;
+  setMailTestHooks({ auth: async () => caller, backend: async () => mail, contacts: async () => contacts });
+  const voll = await app.inject({ method: "GET", url: "/v1.0/me/people" });
+  assert.deepEqual(voll.json().value.map((p: { userPrincipalName: string }) => p.userPrincipalName).sort(), ["anna@example.org", "kai@example.org"]);
+});

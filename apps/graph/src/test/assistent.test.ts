@@ -251,6 +251,16 @@ test("Freigabe vor dem Senden: erst nach 'einmal erlauben' geht die Mail raus, '
     if (e.event === "permission") await req("POST", `/v1.0/copilot/conversations/${conv}/permissions/${e.data.id}`, d.access, { reply: "reject" });
   });
   assert.equal(box.sent.length, 1, "abgelehnt: nichts gesendet");
+  // erlaubt wird genau der gezeigte Aufruf: ruft der Prozess danach mit anderen Empfängern auf, lehnt /mcp ab
+  let gezeigt: any;
+  ev = await streamWith(d.access, conv, { message: { text: "sende anders" } }, async (e) => {
+    if (e.event !== "permission") return;
+    gezeigt = e.data.input;
+    await req("POST", `/v1.0/copilot/conversations/${conv}/permissions/${e.data.id}`, d.access, { reply: "once" });
+  });
+  assert.deepEqual(gezeigt.to, ["graph-test@wolke.example"], "gezeigt werden die Argumente des Aufrufs");
+  assert.equal(box.sent.length, 1, "abweichender Aufruf nach der Freigabe: nichts gesendet");
+  assert.match(ev.filter((e) => e.event === "delta").map((e) => e.data.delta).join(""), /Fehler/);
   const r = await req("POST", `/v1.0/copilot/conversations/${conv}/permissions/per_gibtsnicht`, d.access, { reply: "once" });
   assert.equal(r.statusCode, 404);
 });
@@ -316,4 +326,170 @@ test("Abschottung: eigener Prozess, eigener Verlauf; fremde Unterhaltung nicht e
   assert.equal(r.statusCode, 403);
   r = await req("GET", "/v1.0/copilot/conversations/../../session", a.access);
   assert.ok(r.statusCode === 404 || r.statusCode === 400);
+});
+
+// Audit: mit dem Token eines MCP-Clients liess sich ein eigener Modell-Endpunkt eintragen, der alle Prompts mitliest.
+test("Client-Bindung: Connector-Token erreicht den Assistenten nicht (kein Anbieter, keine Einstellung, keine Unterhaltung); /mcp bleibt offen", async () => {
+  const d = await signedIn();
+  const connector = kit.jwt({ ...kit.claims(d.access), azp: "idiotencloud-claude" });
+  for (const [m, u, b] of [
+    ["GET", "/v1.0/copilot/providers", undefined],
+    ["PUT", "/v1.0/copilot/providers/compatible", { baseURL: "https://models.example/v1", models: ["m"] }],
+    ["PUT", "/v1.0/copilot/providers/openai", { apiKey: SECRET }],
+    ["DELETE", "/v1.0/copilot/providers/openai", undefined],
+    ["PATCH", "/v1.0/copilot/settings", { defaultModel: "eigenes-modell/m" }],
+    ["POST", "/v1.0/copilot/providers/claude-subscription/login", undefined],
+    ["POST", "/v1.0/copilot/conversations", {}],
+    ["GET", "/v1.0/copilot/status", undefined],
+  ] as const) {
+    const r = await req(m, u, connector, b);
+    assert.equal(r.statusCode, 403, `${m} ${u}: ${r.body}`);
+    assert.match(r.json().error.message, /nur aus der IdiotenCloud-Oberfläche/);
+  }
+  assert.equal(probes.length, 0, "kein Aufruf nach außen");
+  assert.equal(hub.running(kit.A), false);
+  assert.equal((await keys.view(kit.A)).some((p) => p.connected), false);
+  // wofür der Connector da ist, geht weiter: MCP und die Anleitung
+  assert.equal((await kit.mcpCall(app, connector, "tools/list")).status, 200);
+  assert.equal((await req("GET", "/v1.0/copilot/connector", connector)).statusCode, 200);
+  assert.equal((await req("GET", "/v1.0/copilot/providers", d.access)).statusCode, 200, "Oberfläche weiter wie bisher");
+});
+
+test("Eigener Endpunkt: IPv4 in IPv6 wird entpackt, gemischte Auflösung gesperrt, Probe nach außen mit EINER Meldung", async () => {
+  const { unmapIp, endpointIpPublic } = await import("../assistant/keys.js");
+  assert.equal(unmapIp("::ffff:127.0.0.1"), "127.0.0.1");
+  assert.equal(unmapIp("::ffff:7f00:1"), "127.0.0.1", "Schreibweise, zu der URL normalisiert");
+  assert.equal(unmapIp("::ffff:a9fe:a9fe"), "169.254.169.254");
+  assert.equal(unmapIp("2001:4860:4860::8888"), "2001:4860:4860::8888");
+  for (const ip of ["::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.1.2.3", "::ffff:a9fe:a9fe", "::1", "fe80::1", "fd00::1", "64:ff9b::7f00:1", "100.64.0.1", "0.0.0.0", "192.168.1.9"]) assert.equal(endpointIpPublic(ip), false, ip);
+  for (const ip of ["93.184.216.34", "::ffff:93.184.216.34", "::ffff:5db8:d822", "2606:2800:220:1:248:1893:25c8:1946"]) assert.equal(endpointIpPublic(ip), true, ip);
+  const d = await signedIn();
+  // der Angriffsweg des Audits: als IPv6-Literal getarnte Loopback-/Metadaten-Adresse
+  for (const bad of ["http://[::ffff:127.0.0.1]:8080/v1", "http://[::ffff:7f00:1]:8080/v1", "http://[::ffff:169.254.169.254]/latest", "http://[::ffff:10.0.0.5]/v1", "http://[::1]:11434/v1", "http://[fd00::1]/v1"]) {
+    const r = await req("PUT", "/v1.0/copilot/providers/compatible", d.access, { baseURL: bad, models: ["m"] });
+    assert.equal(r.statusCode, 400, `${bad}: ${r.body}`);
+  }
+  assert.equal(probes.length, 0, "zu gesperrten Adressen geht keine Anfrage hinaus");
+  // ein Name, der öffentlich UND intern auflöst (Rebinding-Vorbereitung): gesperrt
+  const gemischt = new AssistantKeys({ vaultKey: kit.VAULT_KEY, fetch: providerFetch, log: kit.log, resolve: async () => ["93.184.216.34", "10.1.2.3"] });
+  await assert.rejects(gemischt.checkEndpoint("https://gemischt.example/v1"), /privaten oder lokalen Netz/);
+  // Probe: geschlossen, Zeitüberschreitung, 401, 404, 500 – nach außen nicht zu unterscheiden (kein Port-Scanner)
+  const antworten: string[] = [];
+  for (const fall of ["ECONNREFUSED", "timeout", 401, 403, 404, 500, 302]) {
+    const k = new AssistantKeys({
+      vaultKey: kit.VAULT_KEY, log: kit.log, resolve: async () => ["93.184.216.34"],
+      fetch: async () => { if (typeof fall === "string") throw Object.assign(new Error(fall), { name: fall }); return new Response("{}", { status: fall }); },
+    });
+    const e = await k.save(kit.A, "compatible", { baseURL: "https://scan.example:8443/v1", models: ["m"] }).then(() => undefined, (x) => x);
+    assert.ok(e, String(fall));
+    antworten.push(`${e.status} ${e.code} ${e.meldung("de")}`);
+  }
+  assert.equal(new Set(antworten).size, 1, antworten.join(" | "));
+  assert.match(antworten[0], /^400 /);
+});
+
+test("Positivliste für opencode-Werkzeuge: alles verboten, erlaubt nur Graph-Werkzeuge und die Aufgabenliste", async () => {
+  const { buildConfig } = await import("../assistant/config.js");
+  const { TOOLS } = await import("../mcp/tools.js");
+  const cfg = buildConfig({ providers: {}, settings: {}, mcpUrl: "http://127.0.0.1:1/mcp", grant: "icmcp_x", user: { language: "de" } }) as any;
+  for (const perm of [cfg.permission, cfg.agent.build.permission, cfg.agent.plan.permission]) {
+    assert.equal(Object.keys(perm)[0], "*", "die Auffangregel steht zuerst (letzte passende Regel gewinnt)");
+    assert.equal(perm["*"], "deny");
+    for (const [k, v] of Object.entries(perm)) if (v !== "deny") assert.ok(k === "todowrite" || k.startsWith("graph_"), `${k}: ${v}`);
+    for (const t of BUILTIN_OFF) assert.equal(perm[t], "deny", t);
+  }
+  for (const t of TOOLS) {
+    assert.equal(cfg.permission[`graph_${t.name}`], t.outward ? "ask" : "allow", t.name);
+    assert.equal(cfg.agent.plan.permission[`graph_${t.name}`], t.readOnly ? "allow" : "deny", `Planen: ${t.name}`);
+  }
+  // ein Werkzeug, das eine neue opencode-Version mitbringt und das BUILTIN_OFF nicht kennt, hat keine eigene Erlaubnis
+  for (const neu of ["computer", "shell_exec", "repl", "multiedit"]) assert.equal(cfg.permission[neu], undefined, neu);
+});
+
+test("Freigabe 'immer' wird serverseitig zu 'einmal': opencode merkt sich keine Dauerfreigabe fürs Senden", async () => {
+  const d = await signedIn();
+  await req("PUT", "/v1.0/copilot/providers/openai", d.access, { apiKey: SECRET });
+  const conv = (await req("POST", "/v1.0/copilot/conversations", d.access, {})).json().id as string;
+  await kit.mcpCall(app, d.access, "tools/call", { name: "list_messages", arguments: {} });
+  const ev = await streamWith(d.access, conv, { message: { text: "sende eine Testmail" } }, async (e) => {
+    if (e.event === "permission") {
+      const r = await req("POST", `/v1.0/copilot/conversations/${conv}/permissions/${e.data.id}`, d.access, { reply: "always" });
+      assert.equal(r.statusCode, 204, r.body);
+    }
+  });
+  const replied = ev.filter((e) => e.event === "permissionReplied");
+  assert.equal(replied.length, 1);
+  assert.equal(replied[0].data.reply, "once", "bei opencode kommt 'once' an, nie 'always'");
+  assert.equal(kit.mailboxes.get(kit.A)!.sent.length, 1);
+});
+
+test("Freigabe für send_draft zeigt Empfänger, Betreff und Textanfang des Entwurfs – nicht nur seine Kennung", async () => {
+  const d = await signedIn();
+  await req("PUT", "/v1.0/copilot/providers/openai", d.access, { apiKey: SECRET });
+  const conv = (await req("POST", "/v1.0/copilot/conversations", d.access, {})).json().id as string;
+  await kit.mcpCall(app, d.access, "tools/call", { name: "list_messages", arguments: {} });
+  const box = kit.mailboxes.get(kit.A)!;
+  let gezeigt: any;
+  const ev = await streamWith(d.access, conv, { message: { text: "lege einen entwurf an und sende ihn" } }, async (e) => {
+    if (e.event !== "permission") return;
+    gezeigt = e.data;
+    assert.equal(box.sent.length, 0, "vor der Freigabe nichts gesendet");
+    await req("POST", `/v1.0/copilot/conversations/${conv}/permissions/${e.data.id}`, d.access, { reply: "reject" });
+  });
+  assert.ok(gezeigt, JSON.stringify(ev.filter((e) => e.event !== "delta")));
+  assert.equal(gezeigt.tool, "send_draft");
+  assert.deepEqual(gezeigt.input.to, ["opfer@example.org"]);
+  assert.deepEqual(gezeigt.input.cc, ["kopie@example.org"]);
+  assert.equal(gezeigt.input.subject, "Entwurf-Betreff");
+  assert.match(gezeigt.input.body, /Entwurf-Text für die Freigabe/);
+  assert.ok(typeof gezeigt.input.id === "string" && gezeigt.input.id.length > 0);
+  assert.equal(box.sent.length, 0, "abgelehnt: nichts gesendet");
+});
+
+test("Grenze für gleichzeitige Antworten: je Person und insgesamt, 429; der Platz wird nach dem Ende wieder frei", async () => {
+  await hub.close();
+  keys = new AssistantKeys({ vaultKey: kit.VAULT_KEY, fetch: providerFetch, log: kit.log });
+  hub = new AssistantHub({ command: process.execPath, preArgs: [FAKE], dataDir, mcpUrl: `http://127.0.0.1:${port}/mcp`, keys, log: kit.log, sweepMs: 3_600_000, startTimeoutMs: 15_000, maxTurnsPerUser: 1, maxTurns: 2 });
+  setAssistantHub(hub);
+  const d = await signedIn();
+  await req("PUT", "/v1.0/copilot/providers/openai", d.access, { apiKey: SECRET });
+  const conv = (await req("POST", "/v1.0/copilot/conversations", d.access, {})).json().id as string;
+  const conv2 = (await req("POST", "/v1.0/copilot/conversations", d.access, {})).json().id as string;
+  await kit.mcpCall(app, d.access, "tools/call", { name: "list_messages", arguments: {} });
+  // eine Antwort, die auf die Freigabe wartet, hält ihren Platz
+  await streamWith(d.access, conv, { message: { text: "sende eine Testmail" } }, async (e) => {
+    if (e.event !== "permission") return;
+    const zweite = await fetch(`http://127.0.0.1:${port}/v1.0/copilot/conversations/${conv2}/chatOverStream`, { method: "POST", headers: { authorization: `Bearer ${d.access}`, "content-type": "application/json", "accept-language": "de" }, body: JSON.stringify({ message: { text: "Hallo" } }) });
+    assert.equal(zweite.status, 429);
+    assert.match((await zweite.json()).error.message, /gleichzeitig/);
+    const wartend = await req("POST", `/v1.0/copilot/conversations/${conv2}/chat`, d.access, { message: { text: "Hallo" } });
+    assert.equal(wartend.statusCode, 429);
+    await req("POST", `/v1.0/copilot/conversations/${conv}/permissions/${e.data.id}`, d.access, { reply: "reject" });
+  });
+  assert.ok(kit.logs.some((l) => l.msg === "assistent abgelehnt" && l.extra?.grund === "zu viele antworten der person"));
+  // fertig: der Platz ist wieder frei
+  const r = await req("POST", `/v1.0/copilot/conversations/${conv2}/chat`, d.access, { message: { text: "Hallo" } });
+  assert.equal(r.statusCode, 200, r.body);
+  // Grenze insgesamt (hier 2): Plätze direkt belegen
+  const a = hub.beginTurn("person-1");
+  const b = hub.beginTurn("person-2");
+  assert.throws(() => hub.beginTurn("person-3"), (e: any) => e.status === 429 && e.schluessel === "copilot.capacity");
+  a(); a();
+  const c = hub.beginTurn("person-3");
+  assert.throws(() => hub.beginTurn("person-1"), (e: any) => e.status === 429 && e.schluessel === "copilot.capacity");
+  b(); c();
+  assert.doesNotThrow(() => hub.beginTurn("person-1")());
+});
+
+test("Modell-Kennung: kein führendes '-' (ginge sonst als Schalter an claude)", async () => {
+  const d = await signedIn();
+  await req("PUT", "/v1.0/copilot/providers/openai", d.access, { apiKey: SECRET });
+  const conv = (await req("POST", "/v1.0/copilot/conversations", d.access, {})).json().id as string;
+  for (const model of ["claude-abo/--dangerously-skip-permissions", "claude-abo/-p", "openai//etc/passwd"]) {
+    const r = await req("POST", `/v1.0/copilot/conversations/${conv}/chat`, d.access, { message: { text: "Hallo" }, model });
+    assert.equal(r.statusCode, 400, model);
+    const s = await req("PATCH", "/v1.0/copilot/settings", d.access, { defaultModel: model });
+    assert.equal(s.statusCode, 400, model);
+  }
+  assert.equal((await req("PATCH", "/v1.0/copilot/settings", d.access, { defaultModel: "openai/model-1" })).statusCode, 200);
 });

@@ -9,12 +9,13 @@
 // WebSocket (kein Fastify-Pfad, Upgrade am Server):
 //   /tunnel/v1/klient?ticket=…      Browser, nur mit Ticket und erlaubter Origin
 //   /tunnel/v1/tor                  Pförtner, Authorization: Bearer <token> (hier nur als SHA-256 bekannt)
-// Greppbar: "tunnel ticket|tor verbunden|tor getrennt|kanal offen|kanal zu|abgelehnt". Tickets und Tokens nie im Log.
+// Greppbar: "tunnel ticket|tor verbunden|tor getrennt|kanal offen|kanal zu|kanal getrennt|abgelehnt". Tickets und Tokens nie im Log.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { authenticate, type Caller } from "../auth.js";
+import { authenticate, fromTrustedClient, type Caller } from "../auth.js";
 import { GraphError } from "../errors.js";
 import { starkAngemeldet } from "../fern/config.js";
+import { onUserSessionEnded } from "../lib/sessions.js";
 import { kv } from "../lib/store.js";
 import { ownerOnly } from "../mail/external.js";
 import { tunnelConfig, tunnelErlaubt } from "./config.js";
@@ -49,7 +50,7 @@ export async function redeemTicket(ticket: string): Promise<TunnelPerson | undef
   if (!(await kv().putIfAbsent(TICKET_USED_NS, h, { at: Date.now() }, 600))) return undefined;
   await kv().delete(TICKET_NS, h);
   if (!tunnelErlaubt(t.username)) return undefined;
-  return { userId: t.userId, username: t.username };
+  return { userId: t.userId, username: t.username, ...(t.sid ? { sid: t.sid } : {}) };
 }
 
 /** Token des Pförtners gegen den hinterlegten SHA-256 prüfen. */
@@ -76,7 +77,13 @@ export async function tunnelRoutes(app: FastifyInstance) {
   app.server.on("upgrade", (req, sock, head) => {
     if (!relay.handleUpgrade(req, sock, head)) sock.destroy();
   });
-  app.addHook("onClose", async () => { relay.close(); });
+  // Ende der Anmeldung (Abmelden, Back-Channel-Logout, von Keycloak verworfen/gesperrt): offene Kanäle dieser Anmeldung
+  // schließen – ein Tunnel ins LAN darf Abmelden und Sperre nicht überleben.
+  const unhook = onUserSessionEnded((userId, sid, anlass) => {
+    const n = relay.trennen(userId, sid);
+    if (n) L("tunnel kanal getrennt", { userId, kanaele: n, anlass });
+  });
+  app.addHook("onClose", async () => { unhook(); relay.close(); });
 
   /** Aufrufer der Oberfläche: delegiert, freigeschaltet, keine Vertretung, ggf. starke Anmeldung. */
   async function tunnelCaller(req: FastifyRequest): Promise<Caller> {
@@ -86,6 +93,11 @@ export async function tunnelRoutes(app: FastifyInstance) {
       throw new GraphError(403, "ErrorAccessDenied", "tunnel.impersonationDenied");
     }
     ownerOnly(c);
+    // nur aus der Oberfläche: ein Token eines angebundenen MCP-Clients (Connector) bekommt keinen Kanal ins LAN
+    if (!fromTrustedClient(c)) {
+      L("tunnel abgelehnt", { userId: c.id, grund: "client nicht vertraut" });
+      throw new GraphError(403, "ErrorAccessDenied", "auth.clientNotTrusted");
+    }
     if (!tunnelErlaubt(c.username)) {
       L("tunnel abgelehnt", { userId: c.id, grund: "nicht freigeschaltet" });
       throw new GraphError(403, "ErrorAccessDenied", "tunnel.notEnabled");
@@ -123,7 +135,8 @@ export async function tunnelRoutes(app: FastifyInstance) {
       L("tunnel abgelehnt", { userId: c.id, grund: "zu viele tickets" });
       throw new GraphError(429, "TooManyRequests", "tunnel.tooManyTickets");
     }
-    const t = await createTicket({ userId: c.id, username: c.username ?? "" });
+    const sid = typeof c.claims?.sid === "string" && c.claims.sid ? c.claims.sid : undefined;
+    const t = await createTicket({ userId: c.id, username: c.username ?? "", ...(sid ? { sid } : {}) });
     L("tunnel ticket", { userId: c.id });
     // gatePublicKey: der öffentliche WireGuard-Schlüssel des Pförtners (kein Geheimnis). Der Browser braucht ihn für den
     // Tunnel; an einem beliebigen PC kann ihn niemand von Hand hinterlegen, deshalb nennt ihn die Graph.

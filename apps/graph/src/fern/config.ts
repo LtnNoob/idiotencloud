@@ -6,6 +6,7 @@
 //   FERN_MFA_AMR              amr-Werte, von denen einer genügt (Standard "otp,mfa,hwk,swk,webauthn,totp")
 //   FERN_KOPPELCODE_MINUTEN   Gültigkeit eines Kopplungscodes (Standard 10)
 //   FERN_MAX_GERAETE          Geräte je Benutzer (Standard 10)
+//   FERN_GERAET_MAX_TAGE      Höchstalter eines Geräte-Tokens in Tagen, danach neu koppeln (Standard: unbegrenzt)
 const liste = (name: string, fallback = "") =>
   (process.env[name] ?? fallback).split(",").map((s) => s.trim()).filter(Boolean);
 const zahl = (name: string, fallback: number) => {
@@ -20,6 +21,8 @@ export const fernConfig = {
   get mfaAmr(): Set<string> { return new Set(liste("FERN_MFA_AMR", "otp,mfa,hwk,swk,webauthn,totp").map((s) => s.toLowerCase())); },
   get koppelcodeMs(): number { return zahl("FERN_KOPPELCODE_MINUTEN", 10) * 60_000; },
   get maxGeraete(): number { return zahl("FERN_MAX_GERAETE", 10); },
+  /** 0 = unbegrenzt */
+  get geraetMaxMs(): number { return zahl("FERN_GERAET_MAX_TAGE", 0) * 86_400_000; },
 };
 
 /** Darf dieser Benutzername die Funktion nutzen? */

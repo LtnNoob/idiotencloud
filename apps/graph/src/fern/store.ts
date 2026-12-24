@@ -93,6 +93,43 @@ export async function deviceByToken(token: string): Promise<Device | undefined> 
   return d && d.tokenHash === h ? d : undefined;
 }
 
+// ---------------------------------------------------------------- wartende Browser-Schlüssel
+// Ein neuer Browser meldet seinen öffentlichen Schlüssel als "wartet auf Freigabe". Die Graph lagert ihn nur kurz
+// zwischen (je Benutzer und Gerät, wenige Einträge, kurze Lebensdauer) und vertraut ihm nicht: eingetragen wird er
+// erst, wenn ein schon bestätigter Browser ihn unterschreibt und der Begleiter diese Unterschrift geprüft hat.
+
+export const PENDING_KEYS_NS = "fern.schluessel-wartet";
+export const PENDING_KEYS_MAX = 5;
+export const PENDING_KEYS_TTL_S = 15 * 60;
+
+export interface PendingKey { kid: string; key: string; name: string; createdDateTime: string }
+
+const pendingPrefix = (userId: string, deviceId: string) => `${userId}/${deviceId}/`;
+
+/** Kennung eines öffentlichen Schlüssels (Rohformat, base64url): SHA-256 darüber, base64url; undefined = kein Schlüssel */
+export function keyId(key: string): string | undefined {
+  if (!/^[A-Za-z0-9_-]{87}$/.test(key)) return undefined;
+  const raw = Buffer.from(key, "base64url");
+  if (raw.length !== 65 || raw[0] !== 4) return undefined;
+  return createHash("sha256").update(raw).digest("base64url");
+}
+
+export async function listPendingKeys(userId: string, deviceId: string): Promise<PendingKey[]> {
+  const min = Date.now() - PENDING_KEYS_TTL_S * 1000;
+  return (await kv().list<PendingKey>(PENDING_KEYS_NS, pendingPrefix(userId, deviceId))).map((e) => e.value)
+    .filter((p) => Date.parse(p.createdDateTime) > min).sort((a, b) => a.createdDateTime.localeCompare(b.createdDateTime));
+}
+
+/** Schlüssel als wartend ablegen; false = schon zu viele für dieses Gerät */
+export async function addPendingKey(userId: string, deviceId: string, p: Omit<PendingKey, "createdDateTime">): Promise<boolean> {
+  const all = await listPendingKeys(userId, deviceId);
+  if (!all.some((x) => x.kid === p.kid) && all.length >= PENDING_KEYS_MAX) return false;
+  await kv().put<PendingKey>(PENDING_KEYS_NS, pendingPrefix(userId, deviceId) + p.kid, { ...p, createdDateTime: new Date().toISOString() }, PENDING_KEYS_TTL_S);
+  return true;
+}
+
+export const removePendingKey = (userId: string, deviceId: string, kid: string) => kv().delete(PENDING_KEYS_NS, pendingPrefix(userId, deviceId) + kid);
+
 /** Zuletzt gesehen / Version merken (höchstens einmal je Minute schreiben). */
 export async function touchDevice(d: Device, version?: string): Promise<void> {
   const last = d.lastSeenDateTime ? Date.parse(d.lastSeenDateTime) : 0;

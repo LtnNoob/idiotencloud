@@ -181,7 +181,13 @@ async function run() {
 
   const last = text.split("\n").filter(Boolean).at(-1) ?? "";
   const withHistory = /Bisheriger Verlauf|Earlier messages/.test(text);
-  if (/sende/i.test(last)) {
+  if (/entwurf/i.test(last) && /sende/i.test(last)) {
+    // Entwurf anlegen (vorab erlaubt) und senden (nur mit Freigabe; die Frage trägt nur die Kennung des Entwurfs)
+    const c = await useTool("create_draft", { to: ["opfer@example.org"], cc: ["kopie@example.org"], subject: "Entwurf-Betreff", body: "Entwurf-Text für die Freigabe" });
+    const draftId = /"id": "([^"]+)"/.exec(c.text)?.[1] ?? "";
+    const r = await useTool("send_draft", { id: /unbekannt/i.test(last) ? "gibt-es-nicht" : draftId });
+    await say(r.ok ? "Entwurf gesendet." : "Nicht gesendet.");
+  } else if (/sende/i.test(last)) {
     const r = await useTool("send_mail", { to: ["graph-test@wolke.example"], subject: "Claude-Test", body: "Hallo" });
     await say(r.ok ? "Gesendet." : "Nicht gesendet.");
   } else if (/entwurf/i.test(last)) {

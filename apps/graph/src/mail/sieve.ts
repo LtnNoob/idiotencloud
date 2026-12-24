@@ -17,6 +17,7 @@ import { GraphError, Upstream, intern } from "../errors.js";
 import { text } from "../i18n/index.js";
 import { graphToUtc } from "../dav/tz.js";
 import { ManageSieve, SieveError, type ManageSieveOptions } from "./managesieve.js";
+import { looksLikeHtml, stripTags } from "./html.js";
 
 export const GRAPH_SCRIPT = "idiotencloud-graph";
 export const GRAPH_FOREIGN_COPY = "idiotencloud-graph-fremd";
@@ -89,9 +90,9 @@ export const DEFAULT_STATE = (): SieveState => ({
 const q = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 const list = (a: string[]) => (a.length === 1 ? q(a[0]) : `[${a.map(q).join(", ")}]`);
 const plain = (h: string) =>
-  h.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ")
+  stripTags(h.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n"), "").replace(/&nbsp;/g, " ")
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&").trim();
-const isHtml = (s: string) => /<[a-z][\s\S]*>/i.test(s);
+const isHtml = looksLikeHtml;
 
 /** Sieve-Mehrzeilentext (text: ... .), Zeilen mit Punkt am Anfang werden verdoppelt. */
 function multiline(s: string): string {

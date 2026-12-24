@@ -25,7 +25,7 @@ const TOR_TOKEN = "tor_" + randomBytes(32).toString("base64url");
 const TOR_OEFFENTLICH = randomBytes(32).toString("hex");
 
 const tok = (sub: string, extra: Record<string, unknown> = {}) =>
-  kit.jwt({ sub, sid: `s-${sub}`, preferred_username: sub === kit.A ? "graph-test" : "anna", email: "x@wolke.example", exp: Math.floor(Date.now() / 1000) + 600, ...extra });
+  kit.jwt({ sub, sid: `s-${sub}`, azp: "idiotencloud-web", preferred_username: sub === kit.A ? "graph-test" : "anna", email: "x@wolke.example", exp: Math.floor(Date.now() / 1000) + 600, ...extra });
 const A = tok(kit.A);
 const B = tok(kit.B);
 
@@ -208,4 +208,46 @@ test("im Log stehen weder Ticket noch Token noch ganze Kanal-Kennungen", async (
   const text = JSON.stringify(logs);
   assert.ok(logs.some((l) => l.msg === "tunnel kanal offen") && logs.some((l) => l.msg === "tunnel kanal zu") && logs.some((l) => l.msg === "tunnel tor verbunden"));
   assert.ok(!text.includes(t) && !text.includes(TOR_TOKEN) && !text.includes(kanal));
+});
+
+test("Client-Bindung: mit dem Token eines MCP-Clients (Connector) gibt es weder Status noch Ticket", async () => {
+  for (const azp of ["idiotencloud-claude", "selbst-registriert-4711", undefined]) {
+    const t = tok(kit.A, { azp });
+    for (const [m, u] of [["GET", "/v1.0/me/tunnel"], ["POST", "/v1.0/me/tunnel/tickets"]] as const) {
+      const r = await req(m, u, t);
+      assert.equal(r.statusCode, 403, `${m} ${u} (${azp})`);
+      assert.match(r.json().error.message, /nur aus der IdiotenCloud-Oberfläche/);
+    }
+  }
+  assert.ok(logs.some((l) => l.msg === "tunnel abgelehnt" && l.extra?.grund === "client nicht vertraut"));
+  assert.ok(!logs.some((l) => l.msg === "tunnel ticket"));
+});
+
+// Audit: TunnelRelay.trennen() hing an nichts – ein offener Kanal ins LAN überlebte Abmelden und Sperre.
+// Eigener Benutzer (anna): die Tickets von graph-test sind in dieser Datei je Minute schon verbraucht.
+test("Abmelden/Sperre beendet die offenen Kanäle dieser Anmeldung; Kanäle einer anderen Anmeldung bleiben", async () => {
+  process.env.TUNNEL_BENUTZER = "graph-test,anna";
+  const { setUserSessions } = await import("../lib/sessions.js");
+  const realm = kit.fakeRealm();
+  const sessions = kit.installSessions(realm);
+  try {
+    const d1 = realm.login(kit.B);
+    const d2 = realm.login(kit.B);
+    for (const d of [d1, d2]) await sessions.register(kit.callerOf(d.access), d.refresh);
+    const k1 = (await klient(await ticket(d1.access))).ws!;
+    const k2 = (await klient(await ticket(d2.access))).ws!;
+    await warte(30);
+    assert.equal(tunnelRelay()!.kanaeleVon(kit.B), 2);
+    await sessions.signOut(kit.B, d1.sid, "abmelden");
+    assert.equal(await geschlossen(k1), true, "Kanal der abgemeldeten Anmeldung ist zu");
+    await warte(30);
+    assert.equal(k2.open, true, "die andere Anmeldung arbeitet weiter");
+    assert.equal(tunnelRelay()!.kanaeleVon(kit.B), 1);
+    assert.ok(logs.some((l) => l.msg === "tunnel kanal getrennt" && l.extra?.anlass === "abmelden"));
+    // von Keycloak beendet (Back-Channel-Logout nach Sperre oder Ablauf)
+    await sessions.signOut(kit.B, d2.sid, "back-channel-logout");
+    assert.equal(await geschlossen(k2), true);
+    await warte(30);
+    assert.equal(tunnelRelay()!.kanaeleVon(kit.B), 0);
+  } finally { setUserSessions(undefined); }
 });

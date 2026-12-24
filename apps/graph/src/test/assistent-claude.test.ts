@@ -7,7 +7,7 @@
 import { test, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -335,4 +335,66 @@ test("Plan-Modus nur lesend; Senden nur nach Freigabe in der Oberfläche, nicht 
   rmSync(join(claudeHome(kit.A), ".claude", "fake-login.json"));
   ev = await stream(d.access, conv, { message: { text: "Hallo" }, model: "claude-abo/sonnet" });
   assert.ok(ev.some((e) => e.event === "error" && /nicht angemeldet|not signed in/.test(e.data.message)), JSON.stringify(ev));
+});
+
+// Audit: create_draft läuft ohne Freigabe, die Frage zu send_draft zeigte nur {id} – die Person gab blind frei.
+test("Freigabe für send_draft zeigt Empfänger, Betreff und Textanfang; 'immer' gilt als einmal; unbekannter Entwurf ohne Frage abgelehnt", async () => {
+  const d = await signedIn(kit.A);
+  await claudeLogin(d.access);
+  const conv = (await req("POST", "/v1.0/copilot/conversations", d.access, {})).json().id as string;
+  await kit.mcpCall(app, d.access, "tools/call", { name: "list_messages", arguments: {} });
+  const box = kit.mailboxes.get(kit.A)!;
+  let gezeigt: any;
+  let ev = await stream(d.access, conv, { message: { text: "lege einen entwurf an und sende ihn" }, model: "claude-abo/sonnet" }, async (e) => {
+    if (e.event !== "permission") return;
+    gezeigt = e.data;
+    assert.equal(box.sent.length, 0, "vor der Freigabe nichts gesendet");
+    const r = await req("POST", `/v1.0/copilot/conversations/${conv}/permissions/${e.data.id}`, d.access, { reply: "always" });
+    assert.equal(r.statusCode, 204, r.body);
+  });
+  assert.ok(gezeigt, JSON.stringify(ev.filter((e) => e.event !== "delta")));
+  assert.equal(gezeigt.tool, "send_draft");
+  assert.deepEqual(gezeigt.input.to, ["opfer@example.org"]);
+  assert.deepEqual(gezeigt.input.cc, ["kopie@example.org"]);
+  assert.equal(gezeigt.input.subject, "Entwurf-Betreff");
+  assert.match(gezeigt.input.body, /Entwurf-Text für die Freigabe/);
+  assert.equal(textOf(ev), "Entwurf gesendet.");
+  assert.equal(box.sent.length, 1);
+  assert.ok(ev.some((e) => e.event === "permissionReplied" && e.data.reply === "once"), "'immer' wird zu 'einmal'");
+  // die nächste Sendung fragt wieder (keine Dauerfreigabe aus dem "immer" von eben)
+  let fragen = 0;
+  ev = await stream(d.access, conv, { message: { text: "sende eine Testmail" }, model: "claude-abo/sonnet" }, async (e) => {
+    if (e.event !== "permission") return;
+    fragen++;
+    await req("POST", `/v1.0/copilot/conversations/${conv}/permissions/${e.data.id}`, d.access, { reply: "reject" });
+  });
+  assert.equal(fragen, 1);
+  assert.equal(box.sent.length, 1);
+  // Entwurf, den es nicht gibt: nichts zu zeigen -> keine Frage, keine Freigabe
+  fragen = 0;
+  ev = await stream(d.access, conv, { message: { text: "lege einen entwurf an und sende einen unbekannten" }, model: "claude-abo/sonnet" }, async (e) => { if (e.event === "permission") fragen++; });
+  assert.equal(fragen, 0);
+  assert.equal(textOf(ev), "Nicht gesendet.");
+  assert.equal(box.sent.length, 1);
+});
+
+// Audit: die Modell-Kennung ging ungeprüft als Wert von --model an claude ("--dangerously-skip-permissions").
+test("Anbieter-Modul: nur eingerichtete Modelle; eine Kennung mit führendem '-' startet claude gar nicht", async () => {
+  const { createClaudeAbo } = await import("../assistant/claude-provider.js");
+  const home = join(dataDir, "direkt");
+  mkdirSync(home, { recursive: true }); // die Attrappe vermerkt jeden Start in ihrem HOME – es darf keinen geben
+  const p = createClaudeAbo({ claudeBin: process.execPath, preArgs: [FAKE_CLAUDE], home, cwd: tmpdir(), mcpUrl: "http://127.0.0.1:1/mcp", grant: "icmcp_x", allTools: [], outwardTools: [], approvalTool: "request_approval", marker: "MARKE", models: ["sonnet"] });
+  for (const model of ["--dangerously-skip-permissions", "-p", "opus", "sonnet --dangerously-skip-permissions"]) {
+    const { stream: s } = await p.languageModel(model).doStream({ prompt: [{ role: "user", content: "Hallo" }] });
+    const parts: { type: string }[] = [];
+    const reader = s.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      parts.push(value);
+    }
+    assert.ok(parts.some((x) => x.type === "error"), model);
+    assert.ok(!parts.some((x) => x.type === "text-delta"), model);
+  }
+  assert.equal(existsSync(join(home, "fake-claude-runs.jsonl")), false, "claude wurde nicht gestartet");
 });

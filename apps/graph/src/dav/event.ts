@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { BadRequest } from "../errors.js";
 import type { DavObject } from "./backend.js";
-import { newComp, parse, prop, props, removeProps, serialize, setProp, setText, splitEscaped, textVal, val, escapeText, type Comp, type Prop } from "./ical.js";
+import { isMailAddress, newComp, parse, prop, props, removeProps, serialize, setProp, setText, splitEscaped, textVal, val, escapeText, type Comp, type Prop } from "./ical.js";
+import { MAX_HTML, stripHtmlTags } from "./html.js";
 import { objectId } from "./ids.js";
 import { expand, patternedToRRule, readTime, resolveCalendarTimezones, ridKey, rruleToPatterned, timeProp, parseIcalTime, type ITime } from "./recurrence.js";
 import { durationMs } from "./caldav.js";
@@ -154,7 +155,7 @@ export function graphEvent(ctx: EventCtx, ve: Comp, occ: Occurrence = { type: "s
     end: dt(startMs + dur),
     location: { displayName: loc, locationType: "default", uniqueIdType: "unknown" },
     locations: loc ? [{ displayName: loc, locationType: "default", uniqueIdType: "unknown" }] : [],
-    recurrence: occ.type === "seriesMaster" && rrule ? rruleToPatterned(rrule, s) : null,
+    recurrence: occ.type === "seriesMaster" && rrule ? patternedSafe(rrule, s) : null,
     attendees: props(ve, "ATTENDEE").map(attendeeOut),
     organizer: org
       ? { emailAddress: { name: org.params.CN ?? mailto(org.value), address: mailto(org.value) } }
@@ -166,6 +167,17 @@ export type GraphEvent = ReturnType<typeof graphEvent>;
 
 export function exdatesOf(ve: Comp): number[] {
   return props(ve, "EXDATE").flatMap((p) => p.value.split(",").map((v) => parseIcalTime(v, p.params).ms));
+}
+
+/**
+ * Regeln, die wir nicht auswerten (z. B. FREQ=HOURLY aus einer fremden Einladung), dürfen weder die Kalenderansicht noch
+ * das Lesen des Termins scheitern lassen: der Termin erscheint dann einmal, zu seinem Beginn, ohne Serienangabe.
+ */
+function expandSafe(rrule: string, s: ReturnType<typeof startOf>, dur: number, from: number, to: number, ex: number[], firstInRange: boolean): number[] {
+  try { return expand(rrule, s, dur, from, to, ex); } catch { return firstInRange ? [s.ms] : []; }
+}
+function patternedSafe(rrule: string, s: ReturnType<typeof startOf>) {
+  try { return rruleToPatterned(rrule, s); } catch { return null; }
 }
 
 /** Alle Vorkommen (aufgelöst) eines Kalenderobjekts im Bereich [from, to). */
@@ -180,7 +192,7 @@ export function instancesOf(ctx: EventCtx, pc: ParsedCal, from: number, to: numb
       if (overlaps(m)) out.push(graphEvent(ctx, m));
     } else {
       const s = startOf(m);
-      for (const ms of expand(rrule, s, durationOf(m), from - 366 * 86400000 * 0, to, exdatesOf(m))) {
+      for (const ms of expandSafe(rrule, s, durationOf(m), from, to, exdatesOf(m), overlaps(m))) {
         const key = ridKey(ms);
         const ov = pc.overrides.get(key);
         if (ov) { used.add(key); if (overlaps(ov)) out.push(graphEvent(ctx, ov, { type: "exception", rid: ms })); }
@@ -203,7 +215,7 @@ export function masterEvent(ctx: EventCtx, pc: ParsedCal): GraphEvent | undefine
 }
 
 // --- Schreiben
-const stripTags = (h: string) => h.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
+const stripTags = (h: string) => stripHtmlTags(h.slice(0, MAX_HTML).replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n")).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
 const BUSY_OUT: Record<string, string> = { free: "FREE", tentative: "TENTATIVE", busy: "BUSY", oof: "OOF", workingElsewhere: "WORKINGELSEWHERE" };
 
 type DtTz = { dateTime?: string; timeZone?: string };
@@ -280,17 +292,21 @@ export function applyEventInput(ve: Comp, b: EventInput, owner: string, ownerNam
     const on = b.isReminderOn ?? !!mainAlarm(ve);
     setAlarm(ve, on, b.reminderMinutesBeforeStart ?? reminderMinutes(ve) ?? 15);
   }
+  // Adressen stehen roh hinter "mailto:" und SOGo verschickt daran Einladungen: nur echte Adressen, sonst 400
   if (b.organizer?.emailAddress?.address) {
-    const params: Record<string, string> = b.organizer.emailAddress.name ? { CN: b.organizer.emailAddress.name } : {};
+    if (!isMailAddress(b.organizer.emailAddress.address)) throw BadRequest("request.invalidValue", { name: "organizer.emailAddress.address" });
+    const params: Record<string, string> = b.organizer.emailAddress.name ? { CN: String(b.organizer.emailAddress.name) } : {};
     setProp(ve, "ORGANIZER", `mailto:${b.organizer.emailAddress.address}`, params);
   }
   if (b.attendees) {
+    if (!Array.isArray(b.attendees)) throw BadRequest("request.invalidValue", { name: "attendees" });
     removeProps(ve, "ATTENDEE");
     for (const a of b.attendees) {
-      const addr = a.emailAddress?.address;
+      const addr = a?.emailAddress?.address;
       if (!addr) throw BadRequest("cal.attendeeNoAddress");
+      if (!isMailAddress(addr)) throw BadRequest("request.invalidValue", { name: "attendees.emailAddress.address" });
       const params: Record<string, string> = {};
-      if (a.emailAddress?.name) params.CN = a.emailAddress.name;
+      if (a.emailAddress?.name) params.CN = String(a.emailAddress.name);
       if (a.type === "resource") { params.CUTYPE = "RESOURCE"; params.ROLE = "NON-PARTICIPANT"; }
       else params.ROLE = a.type === "optional" ? "OPT-PARTICIPANT" : "REQ-PARTICIPANT";
       params.PARTSTAT = G_TO_PARTSTAT[a.status?.response ?? "none"] ?? "NEEDS-ACTION";

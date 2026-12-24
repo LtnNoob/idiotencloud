@@ -1,5 +1,5 @@
 "use client";
-// Outlook – Mail: Reiter, Befehlsleiste, Ordner, Liste, Lesebereich/Verfassen, Assistent (Entwurf Mail/MailDark/Mobile).
+// Mail: Reiter, Befehlsleiste, Ordner, Liste, Lesebereich/Verfassen, Assistent (Entwurf Mail/MailDark/Mobile).
 import { ArrowRightLeft, Keyboard, MessageSquareText, Pencil, RefreshCw, Repeat, Reply } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";

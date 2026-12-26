@@ -1,4 +1,5 @@
 {
+  "admin.standingAccessNeedsAck": "Der Dauer-Zugang zu Postfächern lässt sich nur mit ausdrücklicher Bestätigung der Warnung einschalten (acknowledgeRisk).",
   "auth.accessDenied": "Zugriff verweigert. Prüfen Sie die Anmeldeinformationen und versuchen Sie es erneut.",
   "auth.clientNotTrusted": "Dieser Vorgang ist nur aus der IdiotenCloud-Oberfläche möglich, nicht mit dem Zugang einer angebundenen Anwendung.",
   "auth.delegatedOnly": "Dieser Endpunkt ist nur mit delegierter Anmeldung verfügbar.",
@@ -253,6 +254,7 @@
   "mail.rulesOnlyInbox": "messageRules gibt es nur am Posteingang (inbox).",
   "mail.sendAsDenied": "Das angemeldete Konto darf keine E-Mails als {address} senden (kein freigegebenes Postfach).",
   "mail.settingNotChangeable": "{name} kann (noch) nicht geändert werden.",
+  "mail.standingAccessRequired": "Dieser Zugriff läuft ohne Anmeldung einer Person (Anwendung, Abo/Webhook oder Hintergrund-Abgleich) und braucht den Dauer-Zugang zu Postfächern. Der ist abgeschaltet; einschalten kann ihn die Verwaltung im Admin Center unter „Sicherheit & Anmeldung“.",
   "mail.syncStateExpired": "Der Synchronisationszustand ist abgelaufen (UIDVALIDITY geändert). Bitte ohne Token neu beginnen.",
   "mail.vacationAudience": "automaticRepliesSetting.externalAudience ist none, contactsOnly oder all.",
   "mail.vacationEndAfterStart": "scheduledEndDateTime muss nach scheduledStartDateTime liegen.",

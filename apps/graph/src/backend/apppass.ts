@@ -1,5 +1,7 @@
-// App-Passwort der Graph je Postfach: genau eins namens "IdiotenCloud Graph" (IMAP, SMTP, DAV, Sieve),
-// verschlüsselt im Tresor. Selbstheilung: fehlt es in Mailcow, ist es abgeschaltet, fehlen Rechte oder schlägt die
+// App-Passwörter der Graph (IMAP, SMTP, DAV, Sieve), verschlüsselt im Tresor. Standard: eines je Anmeldung
+// ("IdiotenCloud Graph #<kürzel>", entsteht beim ersten Zugriff, endet mit der Anmeldung – backend/mailzugang.ts).
+// Nur bei eingeschaltetem Dauer-Zugang (Admin Center): genau eins je Postfach namens "IdiotenCloud Graph".
+// Selbstheilung: fehlt es in Mailcow, ist es abgeschaltet, fehlen Rechte oder schlägt die
 // Anmeldung fehl -> alte Graph-App-Passwörter des Postfachs löschen, neues anlegen. Benutzerpasswörter nie.
 import { randomInt } from "node:crypto";
 import { Upstream } from "../errors.js";
@@ -45,64 +47,81 @@ export class AppPasswords {
     private readonly opts: { verifyMs?: number; settleMs?: number; log?: (msg: string, extra?: Record<string, unknown>) => void } = {},
   ) {}
 
-  private key(address: string) {
-    return `mailcow-app-password:${address.toLowerCase()}`;
+  /** Name des Eintrags in Mailcow: ohne Sitzung das Dauer-Passwort, mit Sitzung eines je Anmeldung. */
+  private nameOf(sitzung?: string) {
+    return sitzung ? `${this.name} #${sitzung}` : this.name;
+  }
+  private key(address: string, sitzung?: string) {
+    return `mailcow-app-password:${address.toLowerCase()}${sitzung ? `#${sitzung}` : ""}`;
+  }
+  private slot(address: string, sitzung?: string) {
+    return `${address}|${sitzung ?? ""}`;
   }
 
-  /** Gültiges App-Passwort des Postfachs (legt es bei Bedarf an oder heilt es). */
-  get(address: string): Promise<string> {
+  /**
+   * Gültiges App-Passwort des Postfachs (legt es bei Bedarf an oder heilt es).
+   * sitzung: Kürzel einer Anmeldung (backend/mailzugang.ts) – dann gilt das Passwort nur für diese und wird mit ihr
+   * gelöscht. Ohne Kürzel ist es das Dauer-Passwort des Postfachs (nur bei eingeschaltetem Dauer-Zugang).
+   */
+  get(address: string, sitzung?: string): Promise<string> {
     const a = address.toLowerCase();
-    let p = this.inflight.get(a);
+    const k = this.slot(a, sitzung);
+    let p = this.inflight.get(k);
     if (!p) {
-      p = this.ensure(a).finally(() => this.inflight.delete(a));
-      this.inflight.set(a, p);
+      p = this.ensure(a, sitzung).finally(() => this.inflight.delete(k));
+      this.inflight.set(k, p);
     }
     return p;
   }
 
-  /** Nach einer fehlgeschlagenen Anmeldung: beim nächsten get() neu prüfen. */
+  /** Nach einer fehlgeschlagenen Anmeldung: beim nächsten get() neu prüfen (alle Passwörter des Postfachs). */
   invalidate(address: string) {
-    this.verified.delete(address.toLowerCase());
+    const a = `${address.toLowerCase()}|`;
+    for (const k of this.verified.keys()) if (k.startsWith(a)) this.verified.delete(k);
   }
 
-  /** Graph-App-Passwörter des Postfachs in Mailcow und im Tresor entfernen (Echt-Tests ohne dauerhafte Ablage). */
-  async revoke(address: string): Promise<void> {
+  /** Ein Graph-App-Passwort des Postfachs in Mailcow und im Tresor entfernen (Dauer-Passwort bzw. das einer Anmeldung). */
+  async revoke(address: string, sitzung?: string): Promise<number> {
     const a = address.toLowerCase();
-    const mine = (await this.api.appPasswords(a)).filter((e) => e.name === this.name);
-    await this.api.deleteAppPasswords(mine.map((e) => e.id));
-    await this.vault.delete(this.key(a));
-    this.verified.delete(a);
+    const name = this.nameOf(sitzung);
+    const mine = (await this.api.appPasswords(a)).filter((e) => e.name === name);
+    if (mine.length) await this.api.deleteAppPasswords(mine.map((e) => e.id));
+    await this.vault.delete(this.key(a, sitzung));
+    this.verified.delete(this.slot(a, sitzung));
+    return mine.length;
   }
 
-  private async ensure(a: string): Promise<string> {
-    const s = await this.vault.get<Stored>(this.key(a));
-    const at = this.verified.get(a);
+  private async ensure(a: string, sitzung?: string): Promise<string> {
+    const name = this.nameOf(sitzung);
+    const s = await this.vault.get<Stored>(this.key(a, sitzung));
+    const at = this.verified.get(this.slot(a, sitzung));
     if (s && at !== undefined && Date.now() - at < (this.opts.verifyMs ?? 10 * 60_000)) return s.pass;
     if (s) {
-      const entry = (await this.api.appPasswords(a)).find((e) => e.id === s.id && e.name === this.name);
+      const entry = (await this.api.appPasswords(a)).find((e) => e.id === s.id && e.name === name);
       if (usable(entry) && (await this.login(a, s.pass))) {
-        this.verified.set(a, Date.now());
+        this.verified.set(this.slot(a, sitzung), Date.now());
         return s.pass;
       }
-      this.opts.log?.("App-Passwort ungültig, wird neu angelegt", { postfach: a, inMailcow: !!entry });
+      this.opts.log?.("App-Passwort ungültig, wird neu angelegt", { postfach: a, inMailcow: !!entry, ...(sitzung ? { anmeldung: sitzung } : {}) });
     }
-    return this.heal(a);
+    return this.heal(a, sitzung);
   }
 
-  private async heal(a: string): Promise<string> {
-    const mine = (await this.api.appPasswords(a)).filter((e) => e.name === this.name);
+  private async heal(a: string, sitzung?: string): Promise<string> {
+    const name = this.nameOf(sitzung);
+    const mine = (await this.api.appPasswords(a)).filter((e) => e.name === name);
     await this.api.deleteAppPasswords(mine.map((e) => e.id));
-    await this.vault.delete(this.key(a));
+    await this.vault.delete(this.key(a, sitzung));
     const pass = generateAppPassword();
-    await this.api.addAppPassword(a, this.name, pass);
-    const entry = (await this.api.appPasswords(a)).filter((e) => e.name === this.name).sort((x, y) => y.id - x.id)[0];
+    await this.api.addAppPassword(a, name, pass);
+    const entry = (await this.api.appPasswords(a)).filter((e) => e.name === name).sort((x, y) => y.id - x.id)[0];
     if (!entry) throw Upstream("Mailcow-API", meldung("upstream.appPasswordMissing"));
-    await this.vault.put(this.key(a), { id: entry.id, pass, created: new Date().toISOString() } satisfies Stored);
+    await this.vault.put(this.key(a, sitzung), { id: entry.id, pass, created: new Date().toISOString() } satisfies Stored);
     // Dovecot übernimmt neue App-Passwörter nicht immer in derselben Sekunde
     for (let i = 0; i < 5; i++) {
       if (await this.login(a, pass)) {
-        this.verified.set(a, Date.now());
-        this.opts.log?.("App-Passwort angelegt", { postfach: a, id: entry.id });
+        this.verified.set(this.slot(a, sitzung), Date.now());
+        this.opts.log?.("App-Passwort angelegt", { postfach: a, id: entry.id, ...(sitzung ? { anmeldung: sitzung } : {}) });
         return pass;
       }
       await new Promise((r) => setTimeout(r, this.opts.settleMs ?? 1000));

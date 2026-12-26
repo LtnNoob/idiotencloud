@@ -1,4 +1,4 @@
-// Echte Dienstzugänge (Betrieb): Mailcow/SOGo über das App-Passwort der Graph, OpenCloud mit dem Token des
+// Echte Dienstzugänge (Betrieb): Mailcow/SOGo über ein App-Passwort der Graph je Anmeldung (backend/mailzugang.ts; mit dem Token des
 // Aufrufers (Anwendungen: App-Token des Benutzers, backend/opencloud-apptoken.ts; Hintergrund delegierter Vorgänge: aus
 // einer laufenden Anmeldung des Benutzers, lib/sessions.ts), Keycloak-Admin-API mit dem Dienstkonto (client_credentials,
 // zwischengespeichert).
@@ -13,7 +13,9 @@ import type { DavAccess, DirectoryAccess, MailAccess, MailboxUsage, OpenCloudAcc
 import { userAccessToken } from "../lib/sessions.js";
 import { Vault } from "../lib/vault.js";
 import { Keycloak } from "../directory/keycloak.js";
+import { mailDauerZugang } from "../lib/einstellungen.js";
 import { AppPasswords, type LoginCheck } from "./apppass.js";
+import { MailZugaenge, StandingAccessRequired } from "./mailzugang.js";
 import { MailcowApi, type FetchFn } from "./mailcow.js";
 import { OpenCloudAppTokens } from "./opencloud-apptoken.js";
 
@@ -78,6 +80,7 @@ export function imapLoginCheck(c: Config = defaultConfig): LoginCheck {
 export class RealServices implements Services {
   readonly mailcow: MailcowApi;
   readonly appPasswords: AppPasswords;
+  readonly zugaenge: MailZugaenge;
   private svc?: { token: string; exp: number };
   private svcP?: Promise<string>;
   private mailboxSeen = new Map<string, number>();
@@ -92,6 +95,7 @@ export class RealServices implements Services {
     this.appPasswords = new AppPasswords(this.mailcow, deps.vault ?? new Vault(c.vaultKey), c.mailcow.appPasswordName, deps.login ?? imapLoginCheck(c), {
       log: deps.log,
     });
+    this.zugaenge = new MailZugaenge(this.appPasswords, deps.log);
     this.appTokens = new OpenCloudAppTokens(
       c.opencloudUrl,
       () => this.serviceToken(),
@@ -120,16 +124,37 @@ export class RealServices implements Services {
     return t.mail;
   }
 
+  /**
+   * App-Passwort für den Zugriff dieses Aufrufers auf das Postfach. Standard: das seiner Anmeldung (sid des Tokens).
+   * Ohne Anmeldung einer Person – Anwendung, Abo/Webhook, Hintergrund-Abgleich – nur bei eingeschaltetem Dauer-Zugang
+   * (Admin Center, lib/einstellungen.ts); sonst 403.
+   */
+  private async mailPass(caller: Caller, user: string): Promise<string> {
+    if (await mailDauerZugang()) return this.appPasswords.get(user);
+    const sid = typeof caller.claims?.sid === "string" && caller.claims.sid ? caller.claims.sid : undefined;
+    if (caller.app || !sid) throw StandingAccessRequired();
+    return this.zugaenge.passwort(caller.id, sid, user);
+  }
+
+  standingMailAccess(): Promise<boolean> {
+    return mailDauerZugang();
+  }
+
+  /** Dauer-Zugang ist aus: die Dauer-Passwörter aller Postfächer löschen (Start der Graph, Umschalten im Admin Center). */
+  async dauerPasswoerterEntfernen(anlass: string): Promise<number> {
+    return this.zugaenge.entferneDauerPasswoerter((await this.mailcow.mailboxes()).map((m) => m.username), anlass);
+  }
+
   async mail(caller: Caller, mailbox?: string): Promise<MailAccess> {
     const user = await this.mailboxOf(caller, mailbox);
-    const pass = await this.appPasswords.get(user);
+    const pass = await this.mailPass(caller, user);
     const m = this.c.mail;
     return { host: m.host, imapPort: m.imapPort, smtpPort: m.smtpPort, sievePort: m.sievePort, user, pass, secure: m.imapPort === 993 };
   }
 
   async dav(caller: Caller, mailbox?: string): Promise<DavAccess> {
     const user = await this.mailboxOf(caller, mailbox);
-    const pass = await this.appPasswords.get(user);
+    const pass = await this.mailPass(caller, user);
     return { baseUrl: `${this.c.sogoDavUrl}/${user}/`, user, pass };
   }
 

@@ -22,6 +22,9 @@ const store = hasMssql(config.mssql) ? await MssqlKv.connect(config.mssql, { swe
 if (store) setKvStore(store);
 const real = new RealServices(config);
 setServices(real);
+// Dieser Zugang läuft ohne Anmeldung einer Person: das geht nur mit dem Dauer-Zugang – hier für diesen Lauf festgelegt,
+// ohne die Einstellung der Installation zu ändern.
+(await import("../lib/einstellungen.js")).setMailDauerZugangFest(true);
 // Aufrufer wie aus dem Token des Testbenutzers, aber ohne Token: der Mail-/DAV-Zugang kommt allein aus dem Tresor
 const caller = { id: "graph-test", username: user, email: mailbox, groups: [], scopes: [], token: "", claims: {} };
 let code = 1;

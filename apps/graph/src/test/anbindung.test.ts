@@ -13,6 +13,8 @@ const { MemoryKv, setKvStore, kv } = await import("../lib/store.js");
 const { AppPasswords, generateAppPassword } = await import("../backend/apppass.js");
 const { MailcowApi } = await import("../backend/mailcow.js");
 const { RealServices } = await import("../backend/real.js");
+const { MailZugaenge, IDLE_MS, sitzungsKuerzel } = await import("../backend/mailzugang.js");
+const { setMailDauerZugangFest } = await import("../lib/einstellungen.js");
 const { decide, setSharingCheck } = await import("../lib/permissions.js");
 const { clearIdentityCache } = await import("../lib/identity.js");
 const { addReadinessCheck, clearReadinessChecks } = await import("../lib/health.js");
@@ -212,8 +214,130 @@ function realSetup() {
   };
   const real = new RealServices(cfg, { fetch: f.fetch, login });
   setServices(real);
+  // die Tests dieser Datei prüfen den Zugang ohne Anmeldung (Anwendung, Abgleich): Dauer-Zugang ein, wenn nicht anders gesagt
+  setMailDauerZugangFest(true);
   return { real, f, st };
 }
+
+// ---------------------------------------------------------------- Mail-Zugang je Anmeldung (Standard) und Dauer-Zugang
+
+const mitSid = (sid: string): Caller => ({ ...user, claims: { ...user.claims, sid } });
+const NAME = "IdiotenCloud Graph";
+
+test("App-Passwort je Anmeldung: eigener Eintrag je Sitzung, einzeln widerrufbar, das Dauer-Passwort bleibt davon getrennt", async () => {
+  const { f, st, login } = fakeMailcow();
+  const pw = new AppPasswords(new MailcowApi("https://mc.test", "mc-key", f.fetch), new Vault(KEY), NAME, login, { settleMs: 1 });
+  const A = "graph-test@wolke.example";
+  const [p1, p2, dauer] = [await pw.get(A, "sitzung1"), await pw.get(A, "sitzung2"), await pw.get(A)];
+  assert.equal(new Set([p1, p2, dauer]).size, 3, "drei verschiedene Passwörter");
+  assert.deepEqual(st.entries.filter((e) => e.name.startsWith(NAME)).map((e) => e.name).sort(), [NAME, `${NAME} #sitzung1`, `${NAME} #sitzung2`]);
+  assert.equal(await pw.get(A, "sitzung1"), p1, "wiederverwendet");
+  // Heilen einer Sitzung lässt die anderen stehen
+  st.entries.find((e) => e.name === `${NAME} #sitzung1`)!.password = "anders";
+  pw.invalidate(A);
+  assert.notEqual(await pw.get(A, "sitzung1"), p1);
+  assert.equal(await pw.get(A, "sitzung2"), p2);
+  assert.equal(await pw.get(A), dauer);
+  // Widerruf einer Sitzung: nur ihr Eintrag und ihr Tresor-Eintrag
+  assert.equal(await pw.revoke(A, "sitzung2"), 1);
+  assert.deepEqual(st.entries.filter((e) => e.name.startsWith(NAME)).map((e) => e.name).sort(), [NAME, `${NAME} #sitzung1`]);
+  assert.equal(await new Vault(KEY).get(`mailcow-app-password:${A}#sitzung2`), undefined);
+  assert.ok(await new Vault(KEY).get(`mailcow-app-password:${A}#sitzung1`));
+  assert.equal(await pw.revoke(A), 1);
+  assert.equal(await pw.revoke(A), 0, "nichts mehr da");
+  assert.ok(st.entries.some((e) => e.name === "Fremdes Gerät"), "fremde App-Passwörter bleiben");
+});
+
+test("Standard (Dauer-Zugang aus): Postfach nur mit Anmeldung einer Person; Anwendung, Abgleich und Token ohne sid 403", async () => {
+  const { real, st } = realSetup();
+  setMailDauerZugangFest(false);
+  try {
+    const { syntheticCaller } = await import("../lib/subscription-watcher.js");
+    const verweigert = (e: { status: number; code: string; message: string }) => e.status === 403 && e.code === "ErrorAccessDenied" && /standing access|Dauer-Zugang/.test(e.message);
+    await assert.rejects(real.mail(user), verweigert, "Token ohne sid");
+    await assert.rejects(real.mail(appCaller(["Mail.Read"]), "anna"), verweigert, "Anwendung");
+    await assert.rejects(real.dav(appCaller(["Calendars.Read"]), "anna"), verweigert);
+    const abo = syntheticCaller({ id: "s", ownerId: user.id, creatorId: user.id, resource: "me/messages", changeType: "created", notificationUrl: "https://x", expirationDateTime: new Date().toISOString(), latestSupportedTlsVersion: "v1_2", owner: { username: "graph-test", email: "graph-test@wolke.example" } });
+    await assert.rejects(real.mail(abo), verweigert, "Hintergrund-Abgleich eines Abos");
+    assert.equal(st.entries.filter((e) => e.name.startsWith(NAME)).length, 0, "nichts angelegt");
+    assert.equal(await real.standingMailAccess(), false);
+
+    // angemeldet: Passwort dieser Anmeldung, für Mail und DAV dasselbe; eine zweite Anmeldung bekommt ein eigenes
+    const a = await real.mail(mitSid("sid-laptop"));
+    const k = sitzungsKuerzel("sid-laptop");
+    assert.match(k, /^[\w-]{16}$/);
+    assert.ok(!k.includes("sid-laptop"), "die sid selbst steht nicht im Namen");
+    assert.equal(st.entries.find((e) => e.name === `${NAME} #${k}`)!.password, a.pass);
+    assert.equal((await real.dav(mitSid("sid-laptop"))).pass, a.pass);
+    const b = await real.mail(mitSid("sid-handy"));
+    assert.notEqual(b.pass, a.pass);
+    assert.equal(st.entries.filter((e) => e.name === NAME).length, 0, "kein Dauer-Passwort");
+    assert.equal(await real.zugaenge.anzahl(), 2);
+    const buch = await kv().list<{ userId: string; address: string }>("mailZugang");
+    assert.ok(buch.every((e) => e.value.userId === user.id && e.value.address === "graph-test@wolke.example"));
+    assert.ok(!JSON.stringify(buch).includes(a.pass), "das Buch enthält kein Passwort");
+
+    // Abmelden einer Anmeldung: ihr Passwort ist sofort weg, die andere arbeitet weiter
+    assert.equal(await real.zugaenge.beendeSitzung(user.id, "sid-laptop", "abgemeldet"), 1);
+    assert.equal(st.entries.some((e) => e.name === `${NAME} #${k}`), false);
+    assert.equal((await real.mail(mitSid("sid-handy"))).pass, b.pass);
+    assert.equal(await real.zugaenge.anzahl(), 1);
+    // fremde Benutzer-ID mit derselben sid löscht nichts
+    assert.equal(await real.zugaenge.beendeSitzung("jemand-anders", "sid-handy", "x"), 0);
+  } finally {
+    setMailDauerZugangFest(true);
+  }
+});
+
+test("Aufräumen: beendete Anmeldungen und lange ungenutzte Passwörter verschwinden; Umschalten löscht die jeweils andere Art", async () => {
+  const { f, st, login } = fakeMailcow();
+  const sessions = await import("../lib/sessions.js");
+  const pw = new AppPasswords(new MailcowApi("https://mc.test", "mc-key", f.fetch), new Vault(KEY), NAME, login, { settleMs: 1 });
+  let jetzt = Date.now();
+  const logs: string[] = [];
+  const z = new MailZugaenge(pw, (m) => logs.push(m), () => jetzt);
+  const A = "graph-test@wolke.example";
+  // Sitzungsverwaltung "eingerichtet" (sessionEnded prüft sonst nichts)
+  sessions.setUserSessions({ touch: async () => undefined } as unknown as InstanceType<typeof sessions.UserSessions>);
+  try {
+    await z.passwort(user.id, "sid-1", A);
+    await z.passwort(user.id, "sid-2", A);
+    await z.passwort(user.id, "sid-3", "anna@wolke.example");
+    assert.deepEqual(await z.raeumeAuf(), { geprueft: 3, entfernt: 0 });
+    // sid-1 per Back-Channel-Logout beendet
+    await kv().put(sessions.ENDED_NS, "sid:sid-1", { at: Math.floor(jetzt / 1000), anlass: "test" }, 600);
+    sessions.clearEndedCache();
+    assert.deepEqual(await z.raeumeAuf(), { geprueft: 3, entfernt: 1 });
+    assert.equal(st.entries.some((e) => e.name === `${NAME} #${sitzungsKuerzel("sid-1")}`), false);
+    // sid-2 wird weiter benutzt, sid-3 nicht: nach der Leerlaufzeit ist nur sid-3 weg
+    jetzt += IDLE_MS - 60_000;
+    await z.passwort(user.id, "sid-2", A);
+    jetzt += 120_000;
+    assert.deepEqual(await z.raeumeAuf(), { geprueft: 2, entfernt: 1 });
+    assert.deepEqual(st.entries.filter((e) => e.name.startsWith(`${NAME} #`)).map((e) => e.name), [`${NAME} #${sitzungsKuerzel("sid-2")}`]);
+    // Mailcow nicht erreichbar: der Eintrag bleibt im Buch und wird beim nächsten Mal erneut versucht
+    f.on("POST", "/api/v1/delete/app-passwd", { status: 500 });
+    assert.equal(await z.entferneAlleSitzungen("test"), 0);
+    assert.equal(await z.anzahl(), 1);
+    assert.ok(logs.includes("mail-zugang fehler"));
+    f.on("POST", "/api/v1/delete/app-passwd", (c) => {
+      const ids = (JSON.parse(c.body.toString()) as string[]).map(Number);
+      st.entries = st.entries.filter((e) => !ids.includes(e.id));
+      return { body: [{ type: "success", msg: ["app_passwd_removed"] }] };
+    });
+    assert.equal(await z.entferneAlleSitzungen("dauer-zugang eingeschaltet"), 1);
+    assert.equal(await z.anzahl(), 0);
+    // Dauer-Passwörter aller Postfächer löschen (Dauer-Zugang aus)
+    await pw.get(A);
+    await pw.get("anna@wolke.example");
+    assert.equal(await z.entferneDauerPasswoerter([A, "anna@wolke.example", "ohne@wolke.example"], "start"), 2);
+    assert.equal(st.entries.filter((e) => e.name.startsWith(NAME)).length, 0);
+    assert.ok(st.entries.some((e) => e.name === "Fremdes Gerät"));
+  } finally {
+    sessions.setUserSessions(undefined);
+    sessions.clearEndedCache();
+  }
+});
 
 test("RealServices: delegiert eigenes Postfach, fremdes 403; App per UPN/ID; /me für App 400; ohne Postfach 404", async () => {
   const { real, st } = realSetup();

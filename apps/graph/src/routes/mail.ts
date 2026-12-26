@@ -1014,7 +1014,9 @@ async function uploadFragment(req: FastifyRequest, reply: FastifyReply) {
     // letztes Teilstück: Anhang an den Entwurf hängen (Nachricht neu bauen und ersetzen)
     const content = await readUpload(sid);
     const h = mailHooks();
-    const caller: Caller = { ...next.caller, token: "", claims: {} };
+    // Die Anmeldung des Anlegers (oben geprüft: nicht beendet) gehört zum Aufrufer: ohne sie gibt es keinen Zugang zum
+    // Postfach, solange der Dauer-Zugang aus ist (backend/mailzugang.ts).
+    const caller: Caller = { ...next.caller, token: "", claims: next.sid ? { sub: next.caller.id, sid: next.sid, ...(next.iat !== undefined ? { iat: next.iat } : {}) } : {} };
     // fremdes Konto: beim Abschluss erneut geladen (inzwischen entfernt -> 404); freigegebenes Postfach wie in withMail
     const ext = next.external ? await getAccount(caller.id, next.external) : undefined;
     const opened = ext ? { mb: await h.external(caller, ext) } : await openMailBackend(h, caller, next.mailbox);

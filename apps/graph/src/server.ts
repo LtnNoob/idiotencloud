@@ -2,7 +2,9 @@
 import { buildApp } from "./app.js";
 import { realmKeys, verifyAccessToken } from "./auth.js";
 import { config } from "./config.js";
-import { SESSION_NS, UserSessions, setUserSessions } from "./lib/sessions.js";
+import { SESSION_NS, UserSessions, onUserSessionEnded, setUserSessions } from "./lib/sessions.js";
+import { mailDauerZugang } from "./lib/einstellungen.js";
+import { setMailZugangBetrieb } from "./backend/mailzugang.js";
 import { Vault } from "./lib/vault.js";
 import { RealServices, missingConfig } from "./backend/real.js";
 import { registerServiceProbes } from "./backend/probes.js";
@@ -36,8 +38,19 @@ if (hasMssql(config.mssql)) {
   app.log.warn("MSSQL_URL/MSSQL_HOST fehlt: Ablage im Arbeitsspeicher (nur Entwicklung, Upload-Sitzungen/Abos gehen bei Neustart verloren)");
 }
 
-const real = new RealServices(config, { log: (msg, extra) => app.log.info(extra ?? {}, msg) });
+const real = new RealServices(config, { log: (msg, extra) => (/fehler/.test(msg) ? app.log.warn(extra ?? {}, msg) : app.log.info(extra ?? {}, msg)) });
 setServices(real);
+
+// Mail-Zugang je Anmeldung (backend/mailzugang.ts): Passwörter beendeter Anmeldungen löschen – sofort beim Abmelden
+// über die Graph, sonst im Takt; ist der Dauer-Zugang aus, liegen auch keine Dauer-Passwörter mehr herum.
+setMailZugangBetrieb({ zugaenge: real.zugaenge, dauerPasswoerterEntfernen: (anlass) => real.dauerPasswoerterEntfernen(anlass) });
+onUserSessionEnded(async (userId, sid, anlass) => { await real.zugaenge.beendeSitzung(userId, sid, anlass); });
+const mailZugangTakt = setInterval(() => { void real.zugaenge.raeumeAuf().catch((e: Error) => app.log.warn({ grund: e.message }, "mail-zugang fehler")); }, 5 * 60_000);
+mailZugangTakt.unref();
+void (async () => {
+  if (!(await mailDauerZugang())) await real.dauerPasswoerterEntfernen("start, dauer-zugang aus");
+  await real.zugaenge.raeumeAuf();
+})().catch((e: Error) => app.log.warn({ grund: e.message }, "mail-zugang fehler"));
 
 // Benutzer-Sitzungen: im Namen eines Benutzers nur, solange er angemeldet ist (Web-Client und optional ein weiterer
 // Client); kein Hintergrundjob – aufgefrischt wird nur bei Bedarf

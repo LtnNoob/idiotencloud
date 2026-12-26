@@ -1,7 +1,7 @@
 "use client";
 // Rahmen des Admin Centers: dunkle Kopfzeile mit Suche, linke Navigation (Benutzer, Apps, System).
 // Die Admin-Prüfung steht im Layout (app/(admin)/layout.tsx); die Graph prüft jede Abfrage selbst.
-import { Activity, Folder, Search, User, Users } from "lucide-react";
+import { Activity, Folder, Search, ShieldCheck, User, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -25,6 +25,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
   ] },
   { section: "system", items: [
     { key: "health", href: "/admin/health", icon: <Activity /> },
+    { key: "security", href: "/admin/security", icon: <ShieldCheck /> },
   ] },
 ];
 

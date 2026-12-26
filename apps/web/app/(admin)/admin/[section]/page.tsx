@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { AdminSection } from "@/components/admin/SoonSection";
 
 // Nur Bereiche mit Funktion; die übrigen Entwurfs-Bereiche gibt es erst mit ihrer Anbindung (404)
-const SECTIONS = new Set(["health"]);
+const SECTIONS = new Set(["health", "security"]);
 
 export async function generateMetadata({ params }: { params: Promise<{ section: string }> }) {
   const { section } = await params;

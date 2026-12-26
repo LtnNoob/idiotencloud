@@ -220,7 +220,9 @@ test("Delta-Token: unsigniert, gefälscht oder für eine fremde Sammlung -> 410,
     assert.deepEqual(decodeToken(tok), { p: "Calendar/personal", s: "t1" });
     assert.equal((await app.inject({ method: "GET", url: link.pathname.replace(/^\/graph/, "") + link.search })).statusCode, 200);
     // ein Zeichen geändert -> ungültig
-    const kaputt = tok.slice(0, -1) + (tok.endsWith("A") ? "B" : "A");
+    // nicht das letzte: dessen untere Bits sind bei base64url Füllung, ein Tausch dort ändert die Signatur nicht immer
+    const i = tok.length - 4;
+    const kaputt = tok.slice(0, i) + (tok[i] === "A" ? "B" : "A") + tok.slice(i + 1);
     assert.throws(() => decodeToken(kaputt), (e: { status?: number }) => e.status === 410);
   } finally {
     s.restore();

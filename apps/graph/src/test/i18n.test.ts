@@ -163,7 +163,7 @@ test("OpenAPI: Zusammenfassungen und Tags auf Englisch", async () => {
       for (const t of op.tags ?? []) tags.add(t);
     }
   assert.ok(n > 50, `nur ${n} Zusammenfassungen`);
-  for (const t of tags) assert.ok(["General", "Search", "Users", "Groups", "Lifecycle", "Mail", "Calendar", "Contacts", "To Do", "Files", "Change notifications", "Assistant", "Reports", "Service health", "Remote sessions", "Tunnel"].includes(t), `Tag ${t}`);
+  for (const t of tags) assert.ok(["General", "Search", "Users", "Groups", "Lifecycle", "Mail", "Calendar", "Contacts", "To Do", "Files", "Change notifications", "Assistant", "Reports", "Service health", "Administration", "Remote sessions", "Tunnel"].includes(t), `Tag ${t}`);
   await app.close();
 });
 

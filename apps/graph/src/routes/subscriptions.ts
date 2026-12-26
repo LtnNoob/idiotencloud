@@ -2,10 +2,12 @@
 import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import { authenticate } from "../auth.js";
+import { StandingAccessRequired } from "../backend/mailzugang.js";
 import { config } from "../config.js";
 import { BadRequest, GraphError, NotFound } from "../errors.js";
 import { webhookHostProblem } from "../lib/netguard.js";
 import { authorize } from "../lib/permissions.js";
+import { servicesIfSet } from "../lib/services.js";
 import { baselineSubscription, isDriveResource, mailboxOf, parseResource, resourcePath } from "../lib/subscription-watcher.js";
 import { maxMinutesFor, removeSubscription, subscriptionStore, validateEndpoint, type Subscription } from "../lib/subscriptions.js";
 
@@ -74,6 +76,10 @@ export async function subscriptionRoutes(app: FastifyInstance) {
     }
     if (!parsed) throw BadRequest("request.invalidValue", { name: "resource" });
     await authorize(c, "GET", resourcePath(parsed));
+    // Abos auf Mail, Kalender, Kontakte, Aufgaben gleicht die Graph im Hintergrund ab – ohne Anmeldung einer Person.
+    // Das geht nur mit dem Dauer-Zugang zu Postfächern; ist er aus, sagt es die Graph hier, statt ein Abo anzunehmen,
+    // das nie etwas meldet. (Laufwerks-Abos hängen an der Anmeldung bzw. am App-Token und sind nicht betroffen.)
+    if (!isDriveResource(resource) && (await servicesIfSet()?.standingMailAccess?.()) === false) throw StandingAccessRequired();
     if (isDriveResource(resource)) {
       // wie Graph: Laufwerke melden nur "updated" an der Wurzel (Einzelheiten über delta)
       if (types.join(",") !== "updated") throw BadRequest("subs.driveOnlyUpdated");

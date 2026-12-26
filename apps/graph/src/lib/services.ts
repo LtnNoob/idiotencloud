@@ -70,6 +70,11 @@ export interface Services {
   mail(caller: Caller, mailbox?: string): Promise<MailAccess>;
   dav(caller: Caller, mailbox?: string): Promise<DavAccess>;
   /**
+   * Gilt der Dauer-Zugang zu Postfächern (Zugriff ohne Anmeldung einer Person: Abos, Anwendungen)? Fehlt die Methode
+   * (Attrappen), gibt es keine Einschränkung.
+   */
+  standingMailAccess?(): Promise<boolean>;
+  /**
    * Delegiert: Token des Aufrufers (OpenCloud prüft Freigaben selbst). Anwendung: App-Token des Benutzers userId
    * (/users/{id}/drive…, wie die Anwendungsberechtigung bei Microsoft, unabhängig von seiner Anmeldung); ohne userId 501.
    */
@@ -100,6 +105,9 @@ let current: Services | undefined;
 export function setServices(s: Services) {
   current = s;
 }
+/** Dienstzugänge, falls eingerichtet (Routen, die auch ohne sie etwas Sinnvolles tun). */
+export const servicesIfSet = (): Services | undefined => current;
+
 export function services(): Services {
   if (!current) throw new Error("Dienstzugänge nicht eingerichtet");
   return current;

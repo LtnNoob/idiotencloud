@@ -1,4 +1,5 @@
 {
+  "admin.standingAccessNeedsAck": "Standing access to mailboxes can only be switched on with an explicit acknowledgement of the warning (acknowledgeRisk).",
   "auth.accessDenied": "Access is denied. Check credentials and try again.",
   "auth.clientNotTrusted": "This operation is only available from the IdiotenCloud web interface, not with the access of a connected application.",
   "auth.delegatedOnly": "This endpoint is only available with delegated authentication.",
@@ -253,6 +254,7 @@
   "mail.rulesOnlyInbox": "messageRules are only available on the inbox.",
   "mail.sendAsDenied": "The user account which was used to submit this request does not have the right to send mail on behalf of {address} (not a shared mailbox of the user).",
   "mail.settingNotChangeable": "{name} cannot be changed (yet).",
+  "mail.standingAccessRequired": "This access runs without a signed-in person (application, subscription/webhook or background sync) and needs standing access to mailboxes. It is switched off; an administrator can switch it on in the Admin Center under “Security & sign-in”.",
   "mail.syncStateExpired": "The sync state is no longer valid (UIDVALIDITY changed). Please start again without a token.",
   "mail.vacationAudience": "automaticRepliesSetting.externalAudience must be none, contactsOnly or all.",
   "mail.vacationEndAfterStart": "scheduledEndDateTime must be after scheduledStartDateTime.",

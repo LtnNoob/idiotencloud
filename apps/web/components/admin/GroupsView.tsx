@@ -69,7 +69,7 @@ function GroupRow({ g, open, onToggle }: { g: Group; open: boolean; onToggle: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const role = isRoleGroup(g);
-  const list = members.data?.value ?? [];
+  const list = useMemo(() => members.data?.value ?? [], [members.data]);
   const n = members.data?.value.length;
   const candidates = useMemo(() => (users.data?.value ?? []).filter((u) => u.accountEnabled !== false && !list.some((m) => m.id === u.id)).sort((a, b) => a.displayName.localeCompare(b.displayName, f.locale)), [users.data, list, f.locale]);
 

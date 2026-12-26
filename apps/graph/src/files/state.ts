@@ -28,6 +28,9 @@ export interface UploadSession {
   tokenUserId?: string;
   /** angelegt von dieser Anwendung (client_id): fehlende Tokens als App-Token des Zielbenutzers, ohne dessen Anmeldung */
   app?: string;
+  /** Anmeldung des Anlegers (sid, iat seines Tokens): endet sie, nimmt die Sitzung nichts mehr an (lib/sessions.ts) */
+  sid?: string;
+  iat?: number;
   offset: number;
   total?: number;
   expires: number;

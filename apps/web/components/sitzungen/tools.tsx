@@ -23,7 +23,7 @@ export function ImageStrip({ urls, alt }: { urls: string[]; alt: string }) {
     <div className={s.images}>
       {urls.map((u) => (
         <a key={u} className={s.image} href={u} target="_blank" rel="noopener noreferrer">
-          {/* eslint-disable-next-line @next/next/no-img-element -- Bild vom eigenen Rechner über die Durchreiche */}
+          {/* <img> statt next/image: Bild vom eigenen Rechner über die Durchreiche */}
           <img src={u} alt={alt} loading="lazy" />
         </a>
       ))}

@@ -4,9 +4,10 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Caller } from "../auth.js";
 import { config } from "../config.js";
-import { BadRequest, GraphError, NotFound, Upstream } from "../errors.js";
+import { BadRequest, GraphError, NotFound, Unauthorized, Upstream } from "../errors.js";
 import { meldung, type Meldung } from "../i18n/index.js";
 import { page, parseOData } from "../lib/odata.js";
+import { sessionEnded } from "../lib/sessions.js";
 import { services, type OpenCloudAccess } from "../lib/services.js";
 import { itemFromDav, normalizeDrive, normalizeLgItem } from "./model.js";
 import { DAV_SPACES, OpenCloud, encSeg, spacePath, type DavEntry } from "./opencloud.js";
@@ -23,9 +24,12 @@ const pub = () => config.publicUrl.replace(/\/$/, "");
 
 // ---------------------------------------------------------------- Körper
 
+// Uploads (PUT …/content, PUT /uploadSessions/…) kommen als Datenstrom (routes/files.ts) und werden nie ganz in den
+// Arbeitsspeicher gelesen; alle anderen Körper sind klein (JSON) und liegen als Buffer vor.
 export function bodyBuffer(req: FastifyRequest): Buffer {
   const b = req.body as unknown;
   if (b === undefined || b === null) return Buffer.alloc(0);
+  if (b instanceof Readable) throw BadRequest("request.invalidJson"); // Datenstrom, wo JSON erwartet wird
   if (Buffer.isBuffer(b)) return b;
   if (typeof b === "string") return Buffer.from(b);
   return Buffer.from(JSON.stringify(b));
@@ -42,6 +46,54 @@ export function bodyJson<T = Obj>(req: FastifyRequest): T {
   }
 }
 const asBody = (b: Buffer) => b as unknown as BodyInit;
+
+/** Datenstrom mit Obergrenze: mehr als max Bytes → der Strom bricht mit `zuGross` ab (kein Puffern). */
+function begrenzt(src: Readable, max: number, zuGross: () => Error): Readable {
+  return Readable.from((async function* () {
+    let n = 0;
+    for await (const c of src as AsyncIterable<Buffer>) {
+      n += c.length;
+      if (n > max) throw zuGross();
+      yield c;
+    }
+  })());
+}
+
+/**
+ * Datenstrom in Stücke fester Grösse (das letzte kleiner). Kommen mehr oder weniger als `erwartet` Bytes, endet die Folge
+ * mit einem Fehler – nie mehr als ein Stück liegt im Arbeitsspeicher.
+ */
+async function* stuecke(src: Readable, groesse: number, erwartet: number): AsyncGenerator<Buffer> {
+  let teile: Buffer[] = [];
+  let n = 0;
+  let gesamt = 0;
+  for await (const c of src as AsyncIterable<Buffer | string>) {
+    let b = typeof c === "string" ? Buffer.from(c) : c;
+    gesamt += b.length;
+    if (gesamt > erwartet) throw BadRequest("upload.fragmentLengthMismatch");
+    while (n + b.length >= groesse) {
+      const k = groesse - n;
+      teile.push(b.subarray(0, k));
+      yield Buffer.concat(teile, groesse);
+      teile = [];
+      n = 0;
+      b = b.subarray(k);
+    }
+    if (b.length) {
+      teile.push(b);
+      n += b.length;
+    }
+  }
+  if (gesamt !== erwartet) throw BadRequest("upload.fragmentLengthMismatch");
+  if (n) yield Buffer.concat(teile, n);
+}
+
+/** Content-Length der Anfrage, falls angegeben und brauchbar. */
+function contentLength(req: FastifyRequest): number | undefined {
+  const v = req.headers["content-length"];
+  const n = typeof v === "string" && /^\d+$/.test(v) ? Number(v) : NaN;
+  return Number.isSafeInteger(n) ? n : undefined;
+}
 
 // ---------------------------------------------------------------- Kontext
 
@@ -447,8 +499,9 @@ async function download(reply: FastifyReply, ctx: Ctx, dav: string, range?: stri
 }
 
 async function upload(req: FastifyRequest, reply: FastifyReply, ctx: Ctx, ref: ItemRef) {
-  const buf = bodyBuffer(req);
-  if (buf.length > MAX_SIMPLE_UPLOAD) throw new GraphError(413, "requestTooLarge", "files.simpleUploadTooLarge");
+  const zuGross = () => new GraphError(413, "requestTooLarge", "files.simpleUploadTooLarge");
+  const len = contentLength(req);
+  if (len !== undefined && len > MAX_SIMPLE_UPLOAD) throw zuGross();
   let target = await davOf(ctx, ref);
   const cb = String((req.query as Obj)["@microsoft.graph.conflictBehavior"] ?? "replace");
   const headers: Record<string, string> = { "content-type": String(req.headers["content-type"] ?? "application/octet-stream"), ...condHeaders(req) };
@@ -459,7 +512,21 @@ async function upload(req: FastifyRequest, reply: FastifyReply, ctx: Ctx, ref: I
       target = `${parent}/${encSeg(await freeName(ctx, parent, name))}`;
     }
   }
-  const res = await ctx.oc.dav("PUT", target, { headers, body: asBody(buf) });
+  let res: Response;
+  if (req.body instanceof Readable) {
+    // Datenstrom durchreichen; mit bekannter Länge bekommt OpenCloud ein Content-Length, sonst kommt er gestückelt an
+    let ueber = false;
+    const src = begrenzt(req.body, MAX_SIMPLE_UPLOAD, () => { ueber = true; return zuGross(); });
+    if (len !== undefined) headers["content-length"] = String(len);
+    try {
+      res = await ctx.oc.dav("PUT", target, { headers, body: Readable.toWeb(src) as unknown as BodyInit });
+    } catch (e) {
+      if (ueber) throw zuGross(); // fetch meldet den Abbruch des Stroms nur als Netzfehler
+      throw e;
+    }
+  } else {
+    res = await ctx.oc.dav("PUT", target, { headers, body: asBody(bodyBuffer(req)) });
+  }
   reply.code(res.status === 201 ? 201 : 200);
   return { "@odata.context": "$metadata#driveItem/$entity", ...(await toItem(ctx, await statOr404(ctx, target))) };
 }
@@ -535,6 +602,9 @@ async function createUploadSession(req: FastifyRequest, ctx: Ctx, ref: ItemRef) 
     ownerId: ctx.caller.id, baseUrl: ctx.oc.access.baseUrl, driveId: await ctx.driveId(), parentDav, name, targetDav: `${parentDav}/${encSeg(name)}`, existed, total,
     tokenUserId: ctx.oc.access.userId ?? ctx.caller.id,
     ...(ctx.caller.app ? { app: ctx.caller.app.clientId } : {}),
+    // Anmeldung des Anlegers: endet sie, nimmt die Sitzung nichts mehr an (wie bei den Anhang-Sitzungen der Mail)
+    ...(typeof ctx.caller.claims.sid === "string" && ctx.caller.claims.sid ? { sid: ctx.caller.claims.sid } : {}),
+    ...(typeof ctx.caller.claims.iat === "number" ? { iat: ctx.caller.claims.iat } : {}),
   };
   // Grösse bekannt: TUS-Upload sofort mit dem Token des Aufrufers anlegen. Die TUS-URL trägt ein eigenes Transfer-Token,
   // die Fragmente brauchen danach keinen Bearer mehr (Graph: uploadUrl funktioniert ohne Anmeldung, bis zu 1 Tag).
@@ -600,9 +670,31 @@ async function sessionOpenCloud(s: UploadSession): Promise<{ access?: OpenCloudA
   }
 }
 
+/** Grund, aus dem die Sitzung nichts mehr annehmen darf (sonst undefined). */
+async function sitzungBeendet(s: UploadSession): Promise<string | undefined> {
+  if (!s.app) return (await sessionEnded({ sub: s.ownerId, sid: s.sid, iat: s.iat })) ? "anmeldung beendet" : undefined;
+  // Anwendung: es gibt keine Anmeldung des Benutzers. Der Zugang der Anwendung zum Zielbenutzer wird neu geprüft
+  // (backend/opencloud-apptoken.ts fragt "enabled" höchstens alle paar Minuten nach); nur eine klare Absage beendet.
+  try {
+    await services().opencloudFor(s.tokenUserId ?? s.ownerId, { app: s.app });
+    return undefined;
+  } catch (e) {
+    return e instanceof GraphError && e.status === 403 ? "konto gesperrt oder anwendung ohne zugriff" : undefined;
+  }
+}
+
 export async function uploadFragment(req: FastifyRequest, reply: FastifyReply, sid: string) {
   const s = await getSession(sid);
   if (!s) throw NotFound("upload.sessionUnknown");
+  // Die vorab berechtigte URL gilt bis zu 24 h – aber nicht über das Ende der Anmeldung hinaus, mit der sie entstand
+  // (abgemeldet, Back-Channel-Logout, überall abgemeldet), und bei Anwendungen nicht für ein inzwischen gesperrtes Konto.
+  const grund = await sitzungBeendet(s);
+  if (grund) {
+    if (s.tusUrl) await http(s.tusUrl, { method: "DELETE", headers: { "tus-resumable": "1.0.0" } }).catch(() => undefined);
+    await dropSession(sid);
+    req.log.info({ benutzer: s.ownerId, grund }, "Datei-Upload-Sitzung verworfen");
+    throw Unauthorized("auth.sessionEnded");
+  }
   if (req.method === "GET") return { expirationDateTime: new Date(s.expires).toISOString(), nextExpectedRanges: [`${s.offset}-`] };
   if (req.method === "DELETE") {
     if (s.tusUrl) await http(s.tusUrl, { method: "DELETE", headers: { "tus-resumable": "1.0.0" } }).catch(() => undefined);
@@ -612,8 +704,9 @@ export async function uploadFragment(req: FastifyRequest, reply: FastifyReply, s
   const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(req.headers["content-range"] ?? ""));
   if (!cr) throw BadRequest("upload.contentRangeInvalid");
   const [start, end, total] = [Number(cr[1]), Number(cr[2]), Number(cr[3])];
-  const buf = bodyBuffer(req);
-  if (end < start || end >= total || buf.length !== end - start + 1) throw BadRequest("upload.fragmentLengthMismatch");
+  const len = end - start + 1;
+  const cl = contentLength(req);
+  if (end < start || end >= total || (cl !== undefined && cl !== len)) throw BadRequest("upload.fragmentLengthMismatch");
   if (s.total !== undefined && s.total !== total) throw BadRequest("upload.totalMismatch", { total, expected: s.total });
   if (start !== s.offset) throw new GraphError(416, "invalidRange", "upload.expectedOffset", { offset: s.offset });
   if (!s.tusUrl) {
@@ -624,11 +717,20 @@ export async function uploadFragment(req: FastifyRequest, reply: FastifyReply, s
     }
     s.tusUrl = await tusCreate(new OpenCloud(oc.access), s.parentDav, s.name, total);
     s.total = total;
+    await saveSession(s); // sofort merken: bricht das Fragment ab, entsteht beim nächsten Versuch kein zweiter TUS-Upload
   }
-  const res = await tusPatch(s, start, buf);
-  s.offset = end + 1;
-  const tusExp = Number(res.headers.get("upload-expires") ?? 0) * 1000;
-  if (tusExp > 0 && tusExp < s.expires) s.expires = tusExp;
+  // Das Fragment geht in Stücken von höchstens TUS_MAX_CHUNK weiter; nach jedem Stück wird der Stand gesichert, damit
+  // ein abgebrochenes Fragment dort fortgesetzt werden kann, wo OpenCloud wirklich steht.
+  const src = req.body instanceof Readable ? req.body : Readable.from([bodyBuffer(req)]);
+  let res: Response | undefined;
+  for await (const teil of stuecke(src, TUS_MAX_CHUNK, len)) {
+    res = await tusPatch(s, s.offset, teil);
+    s.offset += teil.length;
+    const tusExp = Number(res.headers.get("upload-expires") ?? 0) * 1000;
+    if (tusExp > 0 && tusExp < s.expires) s.expires = tusExp;
+    if (s.offset < total) await saveSession(s);
+  }
+  if (!res) throw BadRequest("upload.fragmentLengthMismatch");
   if (s.offset >= total) {
     await dropSession(sid);
     reply.code(s.existed ? 200 : 201);
@@ -647,7 +749,6 @@ export async function uploadFragment(req: FastifyRequest, reply: FastifyReply, s
     };
     return itemFromDav(entry, { driveId: entry.spaceId ?? s.driveId, publicUrl: pub(), baseUrl: s.baseUrl });
   }
-  await saveSession(s);
   reply.code(202);
   return { expirationDateTime: new Date(s.expires).toISOString(), nextExpectedRanges: [`${s.offset}-`] };
 }

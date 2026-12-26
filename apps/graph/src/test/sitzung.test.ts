@@ -576,7 +576,7 @@ test("Anwendung mit Files.Read.All auf /users/{id}/drive…: wie bei Microsoft o
   const { seen, D, oc, kc } = realOpenCloud();
   who = appCaller(["Files.Read.All"]);
   const url = "/v1.0/users/graph-test@wolke.example/drive/root/children";
-  let r = await app.inject({ method: "GET", url });
+  const r = await app.inject({ method: "GET", url });
   assert.equal(r.statusCode, 200, r.body);
   assert.deepEqual(r.json().value.map((x: { name: string }) => x.name), ["a.txt"]);
   assert.equal(kc.grants, 0, "keine Benutzer-Sitzung beteiligt");

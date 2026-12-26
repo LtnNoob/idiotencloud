@@ -13,7 +13,7 @@ import { collectionId, decodeToken, DeltaTokenInvalid, encodeToken, objectId, pa
 import { applyQuery } from "../dav/query.js";
 import { eventSearch } from "../dav/search.js";
 import { registerSearchProvider } from "../lib/search.js";
-import { parseIcalTime, ridKey, timeProp } from "../dav/recurrence.js";
+import { parseIcalTime, timeProp } from "../dav/recurrence.js";
 import { durationMs } from "../dav/caldav.js";
 import { graphToUtc, icalUtc, parseInstant, toGraphDt, toIana, utcToWall, wallToUtc } from "../dav/tz.js";
 

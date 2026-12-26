@@ -35,7 +35,7 @@ function ladeVerzeichnis(dir: string, pflicht: boolean) {
   try {
     namen = readdirSync(dir);
   } catch (e) {
-    if (pflicht) throw new Error(`Sprachkataloge in ${dir} nicht lesbar: ${(e as Error).message}`);
+    if (pflicht) throw new Error(`Sprachkataloge in ${dir} nicht lesbar: ${(e as Error).message}`, { cause: e });
     return;
   }
   for (const n of namen.sort()) {
@@ -45,7 +45,7 @@ function ladeVerzeichnis(dir: string, pflicht: boolean) {
     try {
       roh = JSON.parse(readFileSync(join(dir, n), "utf8"));
     } catch (e) {
-      throw new Error(`Sprachkatalog ${join(dir, n)} ist kein gültiges JSON: ${(e as Error).message}`);
+      throw new Error(`Sprachkatalog ${join(dir, n)} ist kein gültiges JSON: ${(e as Error).message}`, { cause: e });
     }
     if (!roh || typeof roh !== "object" || Array.isArray(roh)) throw new Error(`Sprachkatalog ${join(dir, n)}: JSON-Objekt erwartet.`);
     const sprache = t[1].toLowerCase();

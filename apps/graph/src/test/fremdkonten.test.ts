@@ -13,6 +13,8 @@ const { buildApp } = await import("../app.js");
 const { MemoryKv, setKvStore, kv } = await import("../lib/store.js");
 const { setMailTestHooks } = await import("../mail/context.js");
 const { FakeMailBackend } = await import("../mail/fake.js");
+// nur als Typ gebraucht (typeof GraphError); der Import bleibt dynamisch wie die übrigen
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const { GraphError } = await import("../errors.js");
 const ext = await import("../mail/external.js");
 const net = await import("../mail/netguard.js");

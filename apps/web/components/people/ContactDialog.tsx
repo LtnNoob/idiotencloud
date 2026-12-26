@@ -86,7 +86,7 @@ export function ContactDialog({ contact, onClose, onSaved }: { contact?: Contact
       <button type="button" className="ic-btn ic-btn-secondary" onClick={onClose}>{tc("cancel")}</button>
       <button type="button" className="ic-btn ic-btn-primary" disabled={busy || empty} onClick={save}>{busy ? tc("saving") : tc("save")}</button>
     </>}>
-      <form className={s.form} onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <form className={s.form} onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div className={s.formRow}>
           {field("givenName", t("field.givenName"), "text", { "data-autofocus": "" } as never)}
           {field("surname", t("field.surname"))}

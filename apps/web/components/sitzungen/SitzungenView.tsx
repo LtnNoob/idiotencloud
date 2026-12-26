@@ -503,7 +503,7 @@ export function SitzungenView() {
             <div className={s.attachments}>
               {attachments.map((a, i) => (
                 <div key={a.preview} className={s.attachment}>
-                  {/* eslint-disable-next-line @next/next/no-img-element -- lokale Vorschau (blob:) */}
+                  {/* <img> statt next/image: lokale Vorschau (blob:) */}
                   <img src={a.preview} alt={a.name} />
                   <button type="button" className={s.attachRemove} aria-label={t("attachRemove", { name: a.name })} onClick={() => setAttachments((x) => x.filter((_, j) => j !== i))}><X /></button>
                 </div>

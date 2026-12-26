@@ -73,7 +73,7 @@ export function Composer({ mode, onClose, signature, account = null, accounts = 
   // Vorbereitung: Antwort-/Weiterleitungsentwurf anlegen oder vorhandenen Entwurf laden
   useEffect(() => {
     let alive = true;
-    (async () => {
+    void (async () => {
       try {
         const base = baseOf(fromRef.current);
         const api = mailApiFor(base);
@@ -92,7 +92,7 @@ export function Composer({ mode, onClose, signature, account = null, accounts = 
         setQuote(q);
         if (d.hasAttachments) setAtts((await api.attachments(d.id)).value.filter((a) => !a.isInline));
         setReady(true);
-        if (mode.kind !== "draft") refreshMail();
+        if (mode.kind !== "draft") void refreshMail();
       } catch (e) {
         if (alive) { setError(e); setReady(true); }
       }
@@ -145,8 +145,8 @@ export function Composer({ mode, onClose, signature, account = null, accounts = 
   // Zwischenspeichern alle 20 s, wenn etwas geändert wurde
   useEffect(() => {
     if (!dirty || !ready) return;
-    const h = setTimeout(async () => {
-      try { await save(); setDirty(false); } catch { /* beim Senden/Schließen erneut */ }
+    const h = setTimeout(() => {
+      void save().then(() => setDirty(false), () => undefined /* beim Senden/Schließen erneut */);
     }, 20_000);
     return () => clearTimeout(h);
   }, [dirty, ready, save, subject, to, cc, bcc]);
@@ -163,7 +163,7 @@ export function Composer({ mode, onClose, signature, account = null, accounts = 
         await draftApi().send(id);
       }
       toast("success", t("sent"));
-      refreshMail();
+      void refreshMail();
       onClose("sent");
     } catch (e) {
       setError(e);
@@ -174,7 +174,7 @@ export function Composer({ mode, onClose, signature, account = null, accounts = 
 
   async function close() {
     if (dirty || (draftRef.current && mode.kind === "new")) {
-      try { setBusy("save"); await save(); toast("info", t("savedDraft")); refreshMail(); } catch (e) { setError(e); setBusy(null); return; }
+      try { setBusy("save"); await save(); toast("info", t("savedDraft")); void refreshMail(); } catch (e) { setError(e); setBusy(null); return; }
     }
     onClose(draftRef.current ? "saved" : undefined);
   }
@@ -184,7 +184,7 @@ export function Composer({ mode, onClose, signature, account = null, accounts = 
     if (cur) {
       try { await mailApiFor(cur.base).permanentDelete(cur.id); } catch (e) { setError(e); return; }
     }
-    refreshMail();
+    void refreshMail();
     onClose("discarded");
   }
 
@@ -254,8 +254,8 @@ export function Composer({ mode, onClose, signature, account = null, accounts = 
       aria-label={title}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDrag(false); }}
-      onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); } }}
-      onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); send(); } if (e.key === "Escape") { e.stopPropagation(); close(); } }}
+      onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDrag(false); void addFiles(e.dataTransfer.files); } }}
+      onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); void send(); } if (e.key === "Escape") { e.stopPropagation(); void close(); } }}
     >
       <div className={s.composerHead}>
         <h2 className={s.composerTitle}>{title}</h2>
@@ -264,7 +264,7 @@ export function Composer({ mode, onClose, signature, account = null, accounts = 
       <div className={s.composerBar}>
         <button type="button" className="ic-btn ic-btn-primary" onClick={send} disabled={!ready || busy !== null}><Send className="ic-flip" />{busy === "send" ? t("sending") : t("send")}</button>
         <button type="button" className="ic-cmd" onClick={() => fileInput.current?.click()} disabled={!ready}><Paperclip />{t("attach")}</button>
-        <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
         <button type="button" className="ic-cmd" onClick={discard} disabled={!ready || busy !== null}><Trash2 />{t("discard")}</button>
         <span className="ic-label" style={{ marginInlineStart: "auto" }} aria-live="polite">{busy === "save" ? t("saving") : draftId && !dirty ? t("draftSaved") : ""}</span>
       </div>

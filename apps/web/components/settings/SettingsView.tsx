@@ -169,7 +169,7 @@ function Appearance() {
         </div>
         <div className="ic-field">
           <label htmlFor="set-lang">{t("language")}</label>
-          <select id="set-lang" className="ic-select" value={locale} onChange={async (e) => { await applyLanguage(e.target.value); revalidate("/me/mailFolders"); router.refresh(); }}>
+          <select id="set-lang" className="ic-select" value={locale} onChange={async (e) => { await applyLanguage(e.target.value); void revalidate("/me/mailFolders"); router.refresh(); }}>
             {locales.map((l) => <option key={l} value={l}>{languageName(l)}</option>)}
           </select>
           <span className="ic-hint">{t("languageHint")}</span>

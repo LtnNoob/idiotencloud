@@ -165,7 +165,7 @@ function MailboxTree({ account, data, name, isActive, onSelect, onDropMessage }:
     try {
       if (creating && v) { const nf = await api.createFolder(creating.parent, v); toast("success", t("folder.created", { name: v })); onSelect(account, nf.id); }
       if (renaming && v && v !== renaming.displayName) await api.renameFolder(renaming.id, v);
-      refreshMail();
+      void refreshMail();
     } catch (e) {
       toast("error", (e as Error).message);
     } finally {
@@ -194,7 +194,7 @@ function MailboxTree({ account, data, name, isActive, onSelect, onDropMessage }:
           confirmLabel={t("folder.delete")}
           danger
           onClose={() => setDeleting(null)}
-          onConfirm={async () => { try { await api.deleteFolder(deleting.id); if (isActive(account, deleting)) onSelect(account, "inbox"); refreshMail(); } catch (e) { toast("error", (e as Error).message); } }}
+          onConfirm={async () => { try { await api.deleteFolder(deleting.id); if (isActive(account, deleting)) onSelect(account, "inbox"); void refreshMail(); } catch (e) { toast("error", (e as Error).message); } }}
         />
       )}
     </>

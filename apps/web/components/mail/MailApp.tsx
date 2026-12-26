@@ -105,7 +105,7 @@ export function MailApp() {
   const curMsg = all.find((m) => m.id === selected);
   // useSWRInfinite reagiert nicht auf globales mutate: Liste direkt ändern bzw. neu laden
   const patchList = useCallback((fn: (m: Message) => Message | null) => list.mutate((pages) => pages?.map((p) => ({ ...p, value: (p.value ?? []).map(fn).filter(Boolean) as Message[] })), { revalidate: false }), [list]);
-  const reload = useCallback(() => { refreshMail(); list.mutate(); }, [list]);
+  const reload = useCallback(() => { void refreshMail(); void list.mutate(); }, [list]);
   const siblings = conv && curMsg?.conversationId ? all.filter((m) => m.conversationId === curMsg.conversationId) : [];
   const hasMore = !!list.data?.[list.data.length - 1]?.["@odata.nextLink"];
   const settings = useMailboxSettings();
@@ -124,7 +124,7 @@ export function MailApp() {
     if (!id) return;
     const m = all.find((x) => x.id === id);
     if (m && !m.isRead) {
-      patchList((x) => (x.id === id ? { ...x, isRead: true } : x));
+      void patchList((x) => (x.id === id ? { ...x, isRead: true } : x));
       api.mark(id, { isRead: true }).then(() => folders.mutate()).catch(() => undefined);
     }
   }, [all, setUrl, folders, patchList, api]);
@@ -157,7 +157,7 @@ export function MailApp() {
   async function act(m: Message | undefined, kind: "delete" | "archive" | "junk", dest?: string) {
     if (!m) return;
     const next = nextAfter(m.id);
-    patchList((x) => (x.id === m.id ? null : x));
+    void patchList((x) => (x.id === m.id ? null : x));
     if (selected === m.id) setUrl({ message: mobile ? null : next });
     try {
       if (kind === "delete") await api.remove(m.id);
@@ -175,7 +175,7 @@ export function MailApp() {
     if (destAccount !== account) { toast("error", t("accounts.crossMove")); return; }
     if (dest === folderId || dest === current?.wellKnownName) return;
     const target = folders.data?.flat.find((f) => f.id === dest);
-    patchList((x) => (x.id === id ? null : x));
+    void patchList((x) => (x.id === id ? null : x));
     if (selected === id) setUrl({ message: null });
     try {
       await api.move(id, dest);
@@ -189,7 +189,7 @@ export function MailApp() {
 
   async function toggleRead(m: Message | undefined) {
     if (!m) return;
-    patchList((x) => (x.id === m.id ? { ...x, isRead: !m.isRead } : x));
+    void patchList((x) => (x.id === m.id ? { ...x, isRead: !m.isRead } : x));
     try { await api.mark(m.id, { isRead: !m.isRead }); } catch (e) { toast("error", (e as Error).message); }
     reload();
   }
@@ -197,7 +197,7 @@ export function MailApp() {
   async function toggleFlag(m: Message | undefined) {
     if (!m) return;
     const flagStatus = m.flag?.flagStatus === "flagged" ? "notFlagged" : "flagged";
-    patchList((x) => (x.id === m.id ? { ...x, flag: { flagStatus } } : x));
+    void patchList((x) => (x.id === m.id ? { ...x, flag: { flagStatus } } : x));
     try { await api.mark(m.id, { flag: { flagStatus } }); } catch (e) { toast("error", (e as Error).message); }
     reload();
   }
@@ -206,7 +206,7 @@ export function MailApp() {
   async function classifyMsg(m: Message | undefined, v: Inbox, always: boolean) {
     if (!m) return;
     const next = nextAfter(m.id);
-    patchList((x) => (x.id === m.id ? null : x));
+    void patchList((x) => (x.id === m.id ? null : x));
     if (selected === m.id) setUrl({ message: mobile ? null : next });
     const sender = m.from?.emailAddress;
     try {
@@ -231,10 +231,10 @@ export function MailApp() {
       else if (k === "r") { e.preventDefault(); reply(curMsg, "reply"); }
       else if (k === "R") { e.preventDefault(); reply(curMsg, "replyAll"); }
       else if (k === "F") { e.preventDefault(); reply(curMsg, "forward"); }
-      else if (k === "Delete") { e.preventDefault(); act(curMsg, "delete"); }
-      else if (k === "e") { e.preventDefault(); act(curMsg, "archive"); }
-      else if (k === "u") { e.preventDefault(); toggleRead(curMsg); }
-      else if (k === "Insert") { e.preventDefault(); toggleFlag(curMsg); }
+      else if (k === "Delete") { e.preventDefault(); void act(curMsg, "delete"); }
+      else if (k === "e") { e.preventDefault(); void act(curMsg, "archive"); }
+      else if (k === "u") { e.preventDefault(); void toggleRead(curMsg); }
+      else if (k === "Insert") { e.preventDefault(); void toggleFlag(curMsg); }
       else if (k === "/") { e.preventDefault(); document.getElementById("suite-search")?.focus(); }
     };
     window.addEventListener("keydown", on);

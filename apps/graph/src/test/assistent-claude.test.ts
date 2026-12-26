@@ -209,7 +209,7 @@ test("Ohne Anmeldung kein Anbieter; mit Anmeldung als file://-Modul mit MCP-Zuga
   await req("POST", "/v1.0/copilot/conversations", d.access, {});
   assert.equal(ocConfig(kit.A).provider["claude-abo"], undefined);
   await claudeLogin(d.access);
-  let r = await req("GET", "/v1.0/copilot/models", d.access);
+  const r = await req("GET", "/v1.0/copilot/models", d.access);
   assert.equal(r.statusCode, 200, r.body);
   assert.deepEqual(r.json().value.map((m: { id: string }) => m.id).sort(), ["claude-abo/haiku", "claude-abo/opus", "claude-abo/sonnet"]);
   const cfg = ocConfig(kit.A);
@@ -238,7 +238,7 @@ test("Unterhaltung über Claude Code: neu aufgebaute Umgebung, eigenes HOME, nur
   kit.mailboxes.get(kit.A)!.put("INBOX", kit.mail(2, "Termin Zahnarzt"));
   let ev = await stream(d.access, conv, { message: { text: "Was sind meine letzten Mails?" }, model: "claude-abo/sonnet" });
   assert.equal(ev.at(-1)!.event, "done", JSON.stringify(ev.filter((e) => e.event !== "delta")));
-  let text = textOf(ev);
+  const text = textOf(ev);
   assert.match(text, /Angebot Fenster/);
   assert.match(text, /Termin Zahnarzt/);
   assert.ok(ev.some((e) => e.event === "delta" && e.data.kind === "reasoning" && /list_messages/.test(e.data.delta)), "Werkzeug sichtbar");
@@ -302,7 +302,7 @@ test("Plan-Modus nur lesend; Senden nur nach Freigabe in der Oberfläche, nicht 
   // Planen: Schreibwerkzeuge gar nicht vorhanden, keine Freigabe-Frage
   let ev = await stream(d.access, conv, { message: { text: "lege einen entwurf an" }, model: "claude-abo/sonnet", agent: "plan" });
   assert.equal(textOf(ev), "Entwurf nicht erlaubt.");
-  let a: string[] = runs(kit.A).at(-1)!.argv;
+  const a: string[] = runs(kit.A).at(-1)!.argv;
   const denied = argOf(a, "--disallowedTools")!.split(",");
   for (const t of ["create_draft", "send_mail", "create_task", "reply_to_message"]) assert.ok(denied.includes(`mcp__graph__${t}`), t);
   assert.ok(argOf(a, "--allowedTools")!.split(",").every((t) => !denied.includes(t)));

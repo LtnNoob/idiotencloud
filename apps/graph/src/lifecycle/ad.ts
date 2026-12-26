@@ -73,6 +73,8 @@ export const LDAP = {
 
 export interface AdUser extends AdPerson {
   uac: number;
+  /** adminCount > 0: Konto ist oder war Mitglied einer geschützten Gruppe (Domänen-Admins …); über die Graph nie änderbar */
+  adminCount?: number;
   title?: string;
   department?: string;
   company?: string;
@@ -159,7 +161,7 @@ export interface LdapSettings {
 const USER_ATTRS = [
   "objectGUID", "sAMAccountName", "userPrincipalName", "givenName", "sn", "displayName", "mail", "userAccountControl",
   "accountExpires", "memberOf", "whenCreated", "title", "department", "company", "physicalDeliveryOfficeName", "mobile",
-  "telephoneNumber", "employeeID", "preferredLanguage", "c", "l", "st", "postalCode", "streetAddress",
+  "telephoneNumber", "employeeID", "preferredLanguage", "c", "l", "st", "postalCode", "streetAddress", "adminCount",
 ];
 const GROUP_ATTRS = ["objectGUID", "cn", "sAMAccountName", "mail", "description", "displayName", "member", "groupType"];
 
@@ -203,6 +205,7 @@ export function toUser(e: Entry): AdUser {
     memberOf: many(e, "memberOf"),
     createdDateTime: genTime(one(e, "whenCreated")),
     uac,
+    adminCount: Number(one(e, "adminCount") ?? 0) || undefined,
     title: one(e, "title"),
     department: one(e, "department"),
     company: one(e, "company"),

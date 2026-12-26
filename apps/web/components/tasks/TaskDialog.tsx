@@ -51,7 +51,7 @@ export function TaskDialog({ task, lists, defaultListId, defaultStatus, defaultD
         await graph(`/me/todo/lists/${encodeURIComponent(listId)}/tasks`, { method: "POST", body: { ...body, dueDateTime: body.dueDateTime ?? undefined } });
         if (task) await graph(taskPath(task), { method: "DELETE" });
       }
-      refreshTasks();
+      void refreshTasks();
       toast("success", task ? t("toast.saved") : t("toast.created"));
       onClose();
     } catch (e) {
@@ -73,7 +73,7 @@ export function TaskDialog({ task, lists, defaultListId, defaultStatus, defaultD
           <button type="button" className="ic-btn ic-btn-primary" disabled={busy || !title.trim()} onClick={save}>{busy ? tc("saving") : task ? tc("save") : tc("create")}</button>
         </>}
       >
-        <form className={s.form} onSubmit={(e) => { e.preventDefault(); save(); }}>
+        <form className={s.form} onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <div className="ic-field">
             <label htmlFor="task-title">{t("dialog.title")}</label>
             <input id="task-title" data-autofocus className="ic-input" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -118,7 +118,7 @@ export function TaskDialog({ task, lists, defaultListId, defaultStatus, defaultD
       </Dialog>
       {del && task && (
         <ConfirmDialog title={t("dialog.deleteTitle")} text={t("dialog.deleteConfirm", { title: task.title })} confirmLabel={tc("delete")} danger
-          onConfirm={async () => { try { await graph(taskPath(task), { method: "DELETE" }); refreshTasks(); toast("success", t("toast.deleted")); onClose(); } catch (e) { toast("error", (e as Error).message); } }}
+          onConfirm={async () => { try { await graph(taskPath(task), { method: "DELETE" }); void refreshTasks(); toast("success", t("toast.deleted")); onClose(); } catch (e) { toast("error", (e as Error).message); } }}
           onClose={() => setDel(false)} />
       )}
     </>

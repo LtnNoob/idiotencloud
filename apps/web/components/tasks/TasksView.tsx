@@ -86,7 +86,7 @@ export function TasksView() {
     if (task.status === status) return;
     try {
       await patchTask(task, { status });
-      refreshTasks();
+      void refreshTasks();
     } catch (e) { toast("error", (e as Error).message); }
   }
   async function quickAdd(title: string, status: Status, dueKey?: string) {
@@ -97,7 +97,7 @@ export function TasksView() {
         method: "POST",
         body: { title: title.trim(), status, ...(dueKey ? { dueDateTime: { dateTime: `${dueKey}T00:00:00`, timeZone: f.timeZone } } : view.kind === "myday" ? { dueDateTime: { dateTime: `${today}T00:00:00`, timeZone: f.timeZone } } : {}) },
       });
-      refreshTasks();
+      void refreshTasks();
     } catch (e) { toast("error", (e as Error).message); }
   }
 
@@ -170,7 +170,7 @@ export function TasksView() {
 
         <div className={s.content}>
           {lists.error || all.error ? (
-            <ErrorState error={lists.error ?? all.error} onRetry={() => { lists.mutate(); all.mutate(); }} />
+            <ErrorState error={lists.error ?? all.error} onRetry={() => { void lists.mutate(); void all.mutate(); }} />
           ) : !all.data ? (
             <SkeletonRows rows={6} />
           ) : !listsArr.length ? (
@@ -380,7 +380,7 @@ function ListMenu({ list, onDeleted }: { list: TodoTaskList; onDeleted: () => vo
       {rename && <NewListDialog list={list} onClose={() => setRename(false)} />}
       {del && (
         <ConfirmDialog title={t("deleteList")} text={t("deleteListConfirm", { name: list.displayName })} confirmLabel={tc("delete")} danger
-          onConfirm={async () => { try { await graph(`/me/todo/lists/${encodeURIComponent(list.id)}`, { method: "DELETE" }); refreshLists(); onDeleted(); } catch (e) { toast("error", (e as Error).message); } }}
+          onConfirm={async () => { try { await graph(`/me/todo/lists/${encodeURIComponent(list.id)}`, { method: "DELETE" }); void refreshLists(); onDeleted(); } catch (e) { toast("error", (e as Error).message); } }}
           onClose={() => setDel(false)} />
       )}
     </>
@@ -399,7 +399,7 @@ function NewListDialog({ list, onClose, onCreated }: { list?: TodoTaskList; onCl
     try {
       if (list) await graph(`/me/todo/lists/${encodeURIComponent(list.id)}`, { method: "PATCH", body: { displayName: name.trim() } });
       else { const l = await graph<TodoTaskList>("/me/todo/lists", { method: "POST", body: { displayName: name.trim() } }); onCreated?.(l); }
-      refreshLists();
+      void refreshLists();
       onClose();
     } catch (e) { toast("error", (e as Error).message); } finally { setBusy(false); }
   };
@@ -410,7 +410,7 @@ function NewListDialog({ list, onClose, onCreated }: { list?: TodoTaskList; onCl
     </>}>
       <div className="ic-field">
         <label htmlFor="list-name">{t("listName")}</label>
-        <input id="list-name" data-autofocus className="ic-input" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
+        <input id="list-name" data-autofocus className="ic-input" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); }} />
       </div>
     </Dialog>
   );

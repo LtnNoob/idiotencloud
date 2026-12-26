@@ -83,7 +83,7 @@ export class ImapAcl implements AclPort {
     } catch (e) {
       c.close();
       await cred.release().catch(() => {});
-      throw new Error(`IMAP-Anmeldung als ${owner} fehlgeschlagen: ${(e as Error).message}`);
+      throw new Error(`IMAP-Anmeldung als ${owner} fehlgeschlagen: ${(e as Error).message}`, { cause: e });
     }
     // imapflow-intern wie seine eigenen Befehle: nach dem getaggten OK den Parser mit next() freigeben
     const raw = (c as unknown as { exec: Exec }).exec.bind(c);

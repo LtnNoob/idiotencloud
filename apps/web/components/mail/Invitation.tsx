@@ -42,7 +42,7 @@ export function Invitation({ messageId, attachmentId, base }: { messageId: strin
       await graph(`/me/events/${encodeURIComponent(event.id)}/${kind}`, { method: "POST", body: { sendResponse: true } });
       toast("success", t(`done.${kind}`));
       await ev.mutate();
-      revalidate("/me/calendarView");
+      void revalidate("/me/calendarView");
     } catch (e) {
       toast("error", (e as Error).message);
     } finally {

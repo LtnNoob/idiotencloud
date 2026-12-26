@@ -105,6 +105,8 @@ function leaf(n: Extract<FilterNode, { field: string }>): SearchCriteria {
           return { ...from, ...to };
         case "ne":
           return {};
+        default:
+          break; // übrige Operatoren: Fehler unten
       }
       break;
     }

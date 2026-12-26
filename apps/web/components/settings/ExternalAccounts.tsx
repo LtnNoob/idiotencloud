@@ -41,7 +41,7 @@ export function ExternalAccounts({ id }: { id: string }) {
   const [editing, setEditing] = useState<ExternalMailAccount | "new" | null>(null);
   const [removing, setRemoving] = useState<ExternalMailAccount | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
-  const reload = async () => { await q.mutate(); refreshMail(); };
+  const reload = async () => { await q.mutate(); void refreshMail(); };
 
   async function test(a: ExternalMailAccount) {
     setTesting(a.id);
@@ -202,7 +202,7 @@ function AccountDialog({ account, onClose, onSaved }: { account?: ExternalMailAc
 
   return (
     <Dialog title={editing ? t("editTitle", { address: account!.emailAddress }) : t("addTitle")} onClose={safeClose} footer={footer} width={600}>
-      <form id="acc-form" ref={formRef} className={s.fields} onSubmit={(e) => { e.preventDefault(); if (step === "address") lookup(); else if (canSave) save(); }}>
+      <form id="acc-form" ref={formRef} className={s.fields} onSubmit={(e) => { e.preventDefault(); if (step === "address") void lookup(); else if (canSave) void save(); }}>
         {error ? <ErrorBox error={error} /> : null}
         {step === "address" ? (
           <>

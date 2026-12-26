@@ -177,7 +177,9 @@ export class OpenCloud {
    */
   async dav(method: string, path: string, opts: DavOptions = {}): Promise<Response> {
     const target = this.checked(/^https?:/.test(path) ? path : this.url(path), DAV_TREES);
-    let res = await http(target, { method, headers: this.headers(opts.headers), body: opts.body, redirect: "manual" });
+    // Datenstrom als Körper (Upload ohne Puffern): fetch verlangt dafür duplex "half"; wiederholbar ist er nicht
+    const strom = opts.body instanceof ReadableStream ? { duplex: "half" } : {};
+    let res = await http(target, { method, headers: this.headers(opts.headers), body: opts.body, redirect: "manual", ...strom } as RequestInit);
     const replayable = opts.body === undefined || typeof opts.body === "string" || Buffer.isBuffer(opts.body);
     for (let i = 0; res.status === 425 && replayable && i < TOO_EARLY_RETRIES; i++) {
       await res.body?.cancel().catch(() => {});

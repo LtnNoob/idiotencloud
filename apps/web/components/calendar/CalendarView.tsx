@@ -13,7 +13,7 @@ import { useFormatters } from "@/lib/format";
 import { graph, graphDate, toGraphDateTime, type GraphError } from "@/lib/graph";
 import type { Calendar, Event } from "@/lib/types";
 import { isOccurrence, respond, useCalendarEvents, useCalendars, useHiddenCalendars, type CalEvent } from "./data";
-import { addDays, noonOf, parseKey, startOfKey, stepView, todayKey as todayKeyOf, visibleDays, type ViewKind } from "./dates";
+import { addDays, noonOf, startOfKey, stepView, todayKey as todayKeyOf, visibleDays, type ViewKind } from "./dates";
 import { EventDetails } from "./EventDetails";
 import { EventDialog, type EventDraft } from "./EventDialog";
 import { MiniMonth } from "./MiniMonth";
@@ -124,7 +124,7 @@ export function CalendarView() {
         await graph(`/me/events/${encodeURIComponent(ev.id)}`, { method: "PATCH", body: times(ev.isAllDay, start, end) });
       }
       toast("success", t("toast.moved"));
-    } catch (e) { fail(e); } finally { setBusy(false); refreshCalendar(); }
+    } catch (e) { fail(e); } finally { setBusy(false); void refreshCalendar(); }
   }
   function times(allDay: boolean | undefined, start: Date, end: Date) {
     if (allDay) {
@@ -135,7 +135,7 @@ export function CalendarView() {
   }
   const onMove = (ev: CalEvent, start: Date, end: Date) => {
     if (isOccurrence(ev)) setPending({ kind: "move", ev, start, end });
-    else doMove(ev, start, end, "one");
+    else void doMove(ev, start, end, "one");
   };
 
   // ── Bearbeiten, Löschen, Absagen
@@ -155,7 +155,7 @@ export function CalendarView() {
       else await graph(`/me/events/${encodeURIComponent(id)}`, { method: "DELETE" });
       toast("success", kind === "cancel" ? t("toast.cancelled") : t("toast.deleted"));
       setSelectedId(undefined);
-    } catch (e) { fail(e); } finally { setBusy(false); refreshCalendar(); }
+    } catch (e) { fail(e); } finally { setBusy(false); void refreshCalendar(); }
   }
   const askDelete = (ev: CalEvent, kind: "delete" | "cancel") => {
     if (isOccurrence(ev)) setPending({ kind: "delete", ev });
@@ -167,7 +167,7 @@ export function CalendarView() {
   async function onRespond(kind: "accept" | "tentativelyAccept" | "decline") {
     if (!selected) return;
     setBusy(true);
-    try { await respond(selected.id, kind); toast("success", t("toast.responded")); } catch (e) { fail(e); } finally { setBusy(false); refreshCalendar(); }
+    try { await respond(selected.id, kind); toast("success", t("toast.responded")); } catch (e) { fail(e); } finally { setBusy(false); void refreshCalendar(); }
   }
 
   const newEvent = (draft?: Partial<EventDraft>) => {
@@ -263,7 +263,7 @@ export function CalendarView() {
           draft={dialog.draft}
           event={dialog.event}
           onClose={() => setDialog(null)}
-          onSaved={(created) => { toast("success", created ? t("toast.created") : t("toast.saved")); refreshCalendar(); }}
+          onSaved={(created) => { toast("success", created ? t("toast.created") : t("toast.saved")); void refreshCalendar(); }}
         />
       )}
 
@@ -291,8 +291,8 @@ export function CalendarView() {
   );
 
   function act(p: Pending, scope: Scope) {
-    if (p.kind === "move") doMove(p.ev, p.start, p.end, scope);
-    else if (p.kind === "edit") openEdit(p.ev, scope);
+    if (p.kind === "move") void doMove(p.ev, p.start, p.end, scope);
+    else if (p.kind === "edit") void openEdit(p.ev, scope);
     else setConfirm({ ev: p.ev, kind: deleteKind.current, scope });
   }
 }
@@ -316,7 +316,7 @@ function CalendarList({ list, hidden, onToggle, loading, error }: { list: (Calen
     if (!name.trim()) return;
     try {
       await graph("/me/calendars", { method: "POST", body: { name: name.trim() } });
-      setName(""); setAdding(false); reload();
+      setName(""); setAdding(false); void reload();
       toast("success", t("toast.calendarAdded"));
     } catch (err) { toast("error", (err as Error).message); }
   }
@@ -356,7 +356,7 @@ function CalendarList({ list, hidden, onToggle, loading, error }: { list: (Calen
       {rename && <RenameCalendar cal={rename} onClose={() => setRename(null)} onDone={reload} />}
       {del && (
         <ConfirmDialog title={t("deleteCalendar")} text={t("deleteCalendarConfirm", { name: del.name })} confirmLabel={tc("delete")} danger
-          onConfirm={async () => { try { await graph(`/me/calendars/${encodeURIComponent(del.id)}`, { method: "DELETE" }); reload(); } catch (e) { toast("error", (e as Error).message); } }}
+          onConfirm={async () => { try { await graph(`/me/calendars/${encodeURIComponent(del.id)}`, { method: "DELETE" }); void reload(); } catch (e) { toast("error", (e as Error).message); } }}
           onClose={() => setDel(null)} />
       )}
     </section>
@@ -378,7 +378,7 @@ function RenameCalendar({ cal, onClose, onDone }: { cal: Calendar; onClose: () =
     </>}>
       <div className="ic-field">
         <label htmlFor="cal-rename">{t("newCalendarName")}</label>
-        <input id="cal-rename" data-autofocus className="ic-input" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
+        <input id="cal-rename" data-autofocus className="ic-input" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); }} />
       </div>
     </Dialog>
   );

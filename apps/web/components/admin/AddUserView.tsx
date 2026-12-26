@@ -78,7 +78,7 @@ export function AddUserView() {
           toast("error", t("groupFailed", { group: g.displayName, message: (e as Error).message }));
         }
       }
-      revalidate("/users");
+      void revalidate("/users");
       toast("success", t("created", { name: created.displayName }));
       router.push("/admin");
     } catch (e) {

@@ -108,6 +108,7 @@
   "directory.onlyRoleGroups": "Über die Graph sind nur Rollen-Gruppen (GR-FP-<lokalteil>) pflegbar.",
   "directory.onlySecurityGroups": "Über die Graph können nur Sicherheitsgruppen angelegt werden (mailEnabled=false, securityEnabled=true).",
   "directory.outsideUserOu": "Das Konto liegt außerhalb der Benutzer-OU und ist über die Graph nicht änderbar.",
+  "directory.protectedAccount": "Das Konto ist im AD geschützt (adminCount) und über die Graph nicht änderbar.",
   "directory.passwordPolicy": "Das angegebene Kennwort entspricht nicht den Kennwortrichtlinien (Länge, Komplexität, Verlauf).",
   "directory.photoNotFound": "Für diesen Benutzer ist kein Foto hinterlegt.",
   "directory.propertyNotChangeable": "Die Eigenschaft '{name}' kann hier nicht geändert werden.",

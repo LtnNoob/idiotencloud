@@ -4,7 +4,7 @@ import {
   dispatch, getDrive, getMyDrive, listDrives, monitorStatus, searchDrive, uploadFragment, type DriveSelector,
 } from "../files/drive.js";
 import { getSession } from "../files/state.js";
-import { NotFound } from "../errors.js";
+import { GraphError, NotFound } from "../errors.js";
 import { registerSearchProvider, type SearchProvider } from "../lib/search.js";
 
 const ANY = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -17,10 +17,35 @@ function restOf(req: FastifyRequest): string {
   return m ? m[1] : "";
 }
 
+const SMALL_BODY = 1024 * 1024;
+/** Anfragen, deren Körper Dateiinhalt ist: einfacher Upload (…/content, …:/content) und Fragmente einer Upload-Sitzung. */
+function isUpload(req: FastifyRequest): boolean {
+  if (req.method !== "PUT") return false;
+  const path = req.url.split("?")[0];
+  return path.startsWith("/v1.0/uploadSessions/") || /[:/]content$/.test(path);
+}
+
 export async function filesRoutes(app: FastifyInstance) {
-  // Inhalte kommen roh (beliebiger Content-Type, bis 260 MB); JSON-Körper werden in den Handlern gelesen.
+  // Uploads (PUT …/content, PUT /uploadSessions/…) kommen als Datenstrom zum Handler und werden nie ganz in den
+  // Arbeitsspeicher gelesen – früher lag jeder Körper bis 260 MB als Buffer vor, wenige gleichzeitige Uploads konnten
+  // den Dienst damit zum Stillstand bringen. Alle anderen Körper sind JSON und werden bis 1 MB gelesen.
   app.removeAllContentTypeParsers();
-  app.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: 260 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  app.addContentTypeParser("*", (req, payload, done) => {
+    if (isUpload(req)) return done(null, payload);
+    const teile: Buffer[] = [];
+    let n = 0;
+    payload.on("data", (c: Buffer) => {
+      n += c.length;
+      if (n > SMALL_BODY) {
+        payload.removeAllListeners("data");
+        payload.resume(); // Rest verwerfen, damit die Verbindung sauber endet
+        return done(new GraphError(413, "requestTooLarge", "request.bodyTooLarge"));
+      }
+      teile.push(c);
+    });
+    payload.once("end", () => { if (n <= SMALL_BODY) done(null, Buffer.concat(teile, n)); });
+    payload.once("error", (e) => done(e));
+  });
 
   const run = (sel: (req: FastifyRequest) => DriveSelector) => (req: FastifyRequest, reply: FastifyReply) =>
     dispatch(req, reply, sel(req), restOf(req));

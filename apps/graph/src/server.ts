@@ -118,12 +118,14 @@ addReadinessCheck("jwks", async () => {
 await app.listen({ port: config.port, host: config.host });
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
-  process.on(sig, async () => {
+  // Auch wenn das Schließen scheitert, endet der Prozess (sonst hinge er bis zum SIGKILL).
+  process.on(sig, () => {
     stopWatcher();
     lifecycle.stop();
-    await hub?.close().catch(() => {});
-    await app.close();
-    await store?.close().catch(() => {});
-    process.exit(0);
+    void (async () => {
+      await hub?.close().catch(() => {});
+      await app.close().catch(() => {});
+      await store?.close().catch(() => {});
+    })().finally(() => process.exit(0));
   });
 }

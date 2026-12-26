@@ -296,7 +296,7 @@ test("Back-Channel-Logout / Sitzung verworfen beendet den Prozess; Leerlauf been
   assert.ok(kit.logs.some((l) => l.msg === "assistent beendet" && l.extra?.anlass === "sitzung abgelaufen"));
   // neu anmelden: Verlauf ist noch da (dauerhaft je Benutzer)
   const e = await signedIn();
-  let r = await req("GET", "/v1.0/copilot/conversations", e.access);
+  const r = await req("GET", "/v1.0/copilot/conversations", e.access);
   assert.equal(r.statusCode, 200, r.body);
   assert.ok(r.json().value.some((c: { id: string; title: string }) => c.id === conv && c.title === "Bleibt"));
   // Leerlauf

@@ -97,15 +97,14 @@ export function parseMimeLight(src: Readable): Promise<Parsed> {
         d.content!.once("error", () => { d.release?.(); done(); });
       }));
     });
-    parser.once("end", async () => {
-      await Promise.all(pending);
+    parser.once("end", () => void Promise.all(pending).then(() => {
       const h = out.headers;
       const set = (k: string, f: keyof Parsed) => { if (h.has(k)) (out as unknown as Record<string, unknown>)[f] = h.get(k); };
       set("subject", "subject"); set("from", "from"); set("to", "to"); set("cc", "cc"); set("bcc", "bcc");
       set("reply-to", "replyTo"); set("date", "date"); set("message-id", "messageId"); set("in-reply-to", "inReplyTo");
       set("references", "references"); set("priority", "priority");
       resolve(out);
-    });
+    }, reject));
     parser.once("error", reject);
     src.once("error", (e: Error) => parser.destroy(e));
     src.pipe(parser);

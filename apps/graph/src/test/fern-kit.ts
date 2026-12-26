@@ -15,7 +15,7 @@ export const formSig = (ts = Date.now()): Sig => ({ kid: "K".repeat(43), ts, non
 
 export async function testBrowser(name = "Test-Browser") {
   const spec = SIGNATUR.href;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   const m: any = await import(spec);
   const paar = (await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as webcrypto.CryptoKeyPair;
   const schluessel: string = m.b64u(new Uint8Array(await webcrypto.subtle.exportKey("raw", paar.publicKey)));

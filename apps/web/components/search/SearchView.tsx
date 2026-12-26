@@ -76,7 +76,7 @@ export function SearchView() {
     return (data ?? []).filter((h) => on[h.kind])
       .filter((h) => { const d = when(h); return !min || !d || d.getTime() >= min; })
       .filter((h) => !who.trim() || whoOf(h).toLowerCase().includes(who.trim().toLowerCase()));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [data, on, range, who, f.now]);
 
   const count = (k: Tab) => (k === "all" ? filtered.length : filtered.filter((h) => h.kind === k).length);

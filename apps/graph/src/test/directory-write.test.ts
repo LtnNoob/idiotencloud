@@ -201,6 +201,27 @@ test("PATCH: schreibgeschützt/unbekannt 400, Konto außerhalb der Benutzer-OU 4
   await lifecycleSettled();
 });
 
+test("Geschütztes Konto (adminCount) in der Benutzer-OU: kein Kennwort-Reset, kein Ändern, kein Sperren, kein Löschen (403)", async () => {
+  const chef = ad.addUser({ sam: "chefin", givenName: "Carla", sn: "Chef", mail: "carla.chef@wolke.example", adminCount: 1 });
+  const vorher = { ...chef };
+  for (const payload of [
+    { passwordProfile: { password: "Uebernahme-2026!", forceChangePasswordNextSignIn: false } },
+    { jobTitle: "x" },
+    { accountEnabled: false },
+  ]) {
+    const r = await app.inject({ method: "PATCH", url: `/v1.0/users/${chef.guid}`, payload });
+    assert.equal(r.statusCode, 403, JSON.stringify(payload));
+    assert.equal(err(r).code, "Authorization_RequestDenied");
+    assert.match(err(r).message, /adminCount/);
+  }
+  assert.equal((await app.inject({ method: "DELETE", url: `/v1.0/users/${chef.guid}` })).statusCode, 403);
+  assert.deepEqual({ ...ad.users.get(chef.guid) }, vorher);
+  // adminCount 0 bzw. nicht gesetzt bleibt änderbar
+  const frei = ad.addUser({ sam: "normalo", givenName: "Nora", sn: "Normal", mail: "nora.normal@wolke.example", adminCount: 0 });
+  assert.equal((await app.inject({ method: "PATCH", url: `/v1.0/users/${frei.guid}`, payload: { jobTitle: "x" } })).statusCode, 204);
+  await lifecycleSettled();
+});
+
 test("DELETE /users/{id}: AD-Konto weg, Postfach gesperrt und behalten; zweites Mal 404", async () => {
   const u = ad.addUser({ sam: "zoe", givenName: "Zoe", sn: "Zett", mail: "zoe.zett@wolke.example" });
   mc.box("zoe.zett@wolke.example", { name: "zoe" });

@@ -147,6 +147,9 @@ function usersOu(rt: LifecycleRuntime) {
 }
 function writableUser(rt: LifecycleRuntime, u: AdUser) {
   if (!dnUnder(u.dn, usersOu(rt))) throw Denied("directory.outsideUserOu");
+  // Geschützte Konten (adminCount): wer hier das Kennwort setzen oder das Konto ändern dürfte, übernähme einen Admin.
+  // Das gilt auch, wenn ein solches Konto in der Benutzer-OU liegt und das Dienstkonto der Graph es schreiben könnte.
+  if ((u.adminCount ?? 0) > 0) throw Denied("directory.protectedAccount");
 }
 function writableGroup(g: AdGroup) {
   if (!roleLocalPart(g.cn)) throw Denied("directory.onlyRoleGroups");

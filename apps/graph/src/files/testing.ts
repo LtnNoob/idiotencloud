@@ -27,7 +27,10 @@ export class FakeHttp {
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries((init.headers ?? {}) as Record<string, string>)) headers[k.toLowerCase()] = v;
     const b = init.body;
-    const body = b === undefined || b === null ? Buffer.alloc(0) : typeof b === "string" ? Buffer.from(b) : Buffer.from(b as Uint8Array);
+    const body = b === undefined || b === null ? Buffer.alloc(0)
+      : typeof b === "string" ? Buffer.from(b)
+      : b instanceof ReadableStream ? Buffer.from(await new Response(b).arrayBuffer()) // Upload als Datenstrom
+      : Buffer.from(b as Uint8Array);
     const call: Call = { method: init.method ?? "GET", url: input, path: decodeURIComponent(u.pathname), headers, body };
     this.calls.push(call);
     const h = this.handlers.find(

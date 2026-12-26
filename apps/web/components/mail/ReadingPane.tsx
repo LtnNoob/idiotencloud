@@ -191,7 +191,7 @@ function AttachmentPreview({ url, att }: { url: string; att: Attachment }) {
   useEffect(() => {
     let u: string | undefined;
     let alive = true;
-    fetch(url, { credentials: "same-origin" }).then(async (r) => {
+    void fetch(url, { credentials: "same-origin" }).then(async (r) => {
       if (!r.ok || !alive) return;
       if (/^text\//i.test(type)) setText(await r.text());
       else {
@@ -199,7 +199,7 @@ function AttachmentPreview({ url, att }: { url: string; att: Attachment }) {
         u = URL.createObjectURL(new Blob([b], { type: /pdf/i.test(type) ? "application/pdf" : type }));
         setBlob(u);
       }
-    });
+    }).catch(() => undefined); // Netzfehler: die Vorschau bleibt leer
     return () => { alive = false; if (u) URL.revokeObjectURL(u); };
   }, [url, type]);
   if (text !== null) return <pre className={s.textPreview}>{text}</pre>;

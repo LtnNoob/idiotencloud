@@ -68,6 +68,7 @@ function evalFilter(n: FilterNode, o: Obj): boolean {
     case "and": return evalFilter(n.left, o) && evalFilter(n.right, o);
     case "or": return evalFilter(n.left, o) || evalFilter(n.right, o);
     case "not": return !evalFilter(n.expr, o);
+    default: break; // Vergleiche: unten
   }
   if (!(n.field in o)) throw BadRequest("odata.filterFieldUnsupported", { field: n.field });
   const v = o[n.field];

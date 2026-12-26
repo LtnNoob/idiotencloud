@@ -29,7 +29,6 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const keyOf = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(d);
 const timeOf = (d: Date, tz: string) => { const w = wallOf(d, tz); return `${pad(w.h)}:${pad(w.mi)}`; };
 const toMin = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
-
 interface Rec { pattern?: { type?: string; interval?: number }; range?: { type?: string; endDate?: string; numberOfOccurrences?: number } }
 
 export function EventDialog({ calendars, draft, event, onClose, onSaved }: {
@@ -201,7 +200,7 @@ export function EventDialog({ calendars, draft, event, onClose, onSaved }: {
         <button type="button" className="ic-btn ic-btn-primary" onClick={save} disabled={busy || invalid}>{busy ? tc("saving") : editing ? tc("save") : t("dialog.create")}</button>
       </>}
     >
-      <form className={s.form} onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <form className={s.form} onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div className="ic-field">
           <label htmlFor="ev-subject">{t("dialog.subject")}</label>
           <input id="ev-subject" data-autofocus className="ic-input" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={t("dialog.subjectPlaceholder")} />

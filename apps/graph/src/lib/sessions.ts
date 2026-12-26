@@ -113,7 +113,7 @@ type Grant =
 type Refreshed = { kind: "ok"; token: string; exp: number } | { kind: "dropped"; grund: string };
 
 const claimsOf = (t: string): (JWTPayload & Record<string, unknown>) | undefined => {
-  try { return decodeJwt(t) as JWTPayload & Record<string, unknown>; } catch { return undefined; }
+  try { return decodeJwt<Record<string, unknown>>(t); } catch { return undefined; }
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -540,6 +540,8 @@ export class UserSessions {
       }
     }
     if (idle && !err) this.log("benutzer-sitzung ruht", { benutzer: userId, sitzungen: idle, grund: "keine eigene Aktivität innerhalb der Leerlaufzeit" });
+    // err ist der unveränderte Fehler der letzten versuchten Sitzung (z. B. von Keycloak) und wird so weitergereicht
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
     throw err ?? NotSignedIn();
   }
 }

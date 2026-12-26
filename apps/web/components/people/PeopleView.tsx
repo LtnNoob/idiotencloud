@@ -134,7 +134,7 @@ export function PeopleView() {
           : q.data ? <EmptyState title={t("noSelection")} text={t("noSelectionHint")} /> : null}
       </main>
 
-      {dialog && <ContactDialog contact={dialog.contact} onClose={() => setDialog(null)} onSaved={(c) => { setTab("contacts"); setSelected(c.id); revalidate("/me/contacts"); }} />}
+      {dialog && <ContactDialog contact={dialog.contact} onClose={() => setDialog(null)} onSaved={(c) => { setTab("contacts"); setSelected(c.id); void revalidate("/me/contacts"); }} />}
     </div>
   );
 }
@@ -306,7 +306,7 @@ function PersonDetail({ person, onEdit, onDeleted }: { person: Person; onEdit: (
 
       {confirmDel && c && (
         <ConfirmDialog title={t("deleteContact")} text={t("deleteContactConfirm", { name: person.name })} confirmLabel={tc("delete")} danger
-          onConfirm={async () => { try { await graph(`/me/contacts/${encodeURIComponent(c.id)}`, { method: "DELETE" }); revalidate("/me/contacts"); toast("success", t("toast.deleted")); onDeleted(); } catch (e) { toast("error", (e as Error).message); } }}
+          onConfirm={async () => { try { await graph(`/me/contacts/${encodeURIComponent(c.id)}`, { method: "DELETE" }); void revalidate("/me/contacts"); toast("success", t("toast.deleted")); onDeleted(); } catch (e) { toast("error", (e as Error).message); } }}
           onClose={() => setConfirmDel(false)} />
       )}
     </div>

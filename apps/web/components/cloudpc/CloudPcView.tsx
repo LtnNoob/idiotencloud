@@ -109,7 +109,7 @@ export function CloudPcView({ erlaubt, kasmUrl }: { erlaubt: boolean; kasmUrl: s
             window.location.assign(`/api/auth/login?stufe=cloudpc&returnTo=${encodeURIComponent(`/cloudpc?weiter=${runde.current + 1}`)}`);
             return; // die Seite wird verlassen; der Knopf bleibt so lange auf "Verbindet …"
           }
-          throw new Error(t("mfaFailed"));
+          throw new Error(t("mfaFailed"), { cause: e });
         }
         throw e;
       }

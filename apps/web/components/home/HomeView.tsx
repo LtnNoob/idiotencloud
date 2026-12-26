@@ -54,7 +54,7 @@ export function HomeView() {
     setBusy(key);
     try {
       const it = await createEmptyFile(`${t(`newFileName.${key}`)}.${ext}`);
-      revalidate("/me/drive");
+      void revalidate("/me/drive");
       router.push(openItemHref(it));
     } catch (e) {
       toast("error", (e as Error).message);
@@ -73,7 +73,7 @@ export function HomeView() {
         toast("error", `${file.name}: ${(e as Error).message}`);
       }
     }
-    revalidate("/me/drive");
+    void revalidate("/me/drive");
   }
 
   return (
@@ -84,7 +84,7 @@ export function HomeView() {
             <h1 className={`ic-h1 ${s.title}`}>{t(`greeting.${greetKey}`, { name: first })}</h1>
             <a href="#create-new" className="ic-btn ic-btn-primary ic-btn-lg"><Plus />{t("create")}</a>
             <button type="button" className="ic-btn ic-btn-secondary ic-btn-lg" onClick={() => fileInput.current?.click()}><Upload />{t("upload")}</button>
-            <input ref={fileInput} type="file" multiple hidden onChange={(e) => { onUpload(e.target.files); e.target.value = ""; }} />
+            <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void onUpload(e.target.files); e.target.value = ""; }} />
           </div>
 
           <section id="create-new" aria-label={t("createNew")} className={s.create}>

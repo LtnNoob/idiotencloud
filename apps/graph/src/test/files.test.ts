@@ -182,6 +182,124 @@ test("Upload-Sitzung mit 2 Fragmenten -> TUS POST + 2x PATCH, 202 dann 201", asy
   assert.equal((await app.inject({ method: "GET", url: path })).statusCode, 404);
 });
 
+test("Uploads laufen als Datenstrom: einfacher Upload ungepuffert mit Länge, grosses Fragment in Stücken zu 10 MB", async () => {
+  // einfacher Upload: der Körper erreicht OpenCloud als Datenstrom (nicht als Buffer), die Länge wird mitgegeben
+  const { setFetch } = await import("../files/runtime.js");
+  const arten: string[] = [];
+  setFetch((u, init) => {
+    if (init?.method === "PUT") arten.push(init.body instanceof ReadableStream ? `strom duplex=${(init as { duplex?: string }).duplex}` : typeof init.body);
+    return f.fetch(u, init);
+  });
+  const p = `${SP}/strom.bin`;
+  f.on("PUT", p, { status: 201 });
+  f.on("PROPFIND", p, { status: 207, body: ms([{ href: p, id: `${D}!s1`, size: 3_000_000 }]) });
+  const daten = Buffer.alloc(3_000_000, 7);
+  const r = await app.inject({ method: "PUT", url: "/v1.0/me/drive/root:/strom.bin:/content", payload: daten, headers: { "content-type": "application/octet-stream" } });
+  assert.equal(r.statusCode, 201, r.body);
+  assert.deepEqual(arten, ["strom duplex=half"]);
+  const put = f.find("PUT", p)[0];
+  assert.equal(put.headers["content-length"], "3000000");
+  assert.ok(put.body.equals(daten));
+
+  // angekündigt mehr als 250 MB: 413, bevor irgendetwas an OpenCloud geht
+  const gross = await app.inject({ method: "PUT", url: "/v1.0/me/drive/root:/riesig.bin:/content", payload: Buffer.from("abc"), headers: { "content-type": "application/octet-stream", "content-length": "300000000" } });
+  assert.equal(gross.statusCode, 413);
+  assert.equal(f.find("PUT", `${SP}/riesig.bin`).length, 0);
+
+  // Upload-Sitzung: ein Fragment von 25 MB geht in drei Stücken (10 + 10 + 5 MB) weiter
+  const target = `${SP}/teile.bin`;
+  f.on("PROPFIND", target, { status: 404 });
+  f.on("POST", SP, { status: 201, headers: { location: "https://cloud.test/data/tus-teile" } });
+  const stuecke: { offset: string; len: number }[] = [];
+  f.on("PATCH", "/data/tus-teile", (c) => {
+    stuecke.push({ offset: c.headers["upload-offset"], len: c.body.length });
+    return { status: 204, headers: { "upload-offset": String(Number(c.headers["upload-offset"]) + c.body.length), "oc-fileid": `${D}!t1` } };
+  });
+  const total = 25_000_000;
+  const s = await app.inject({ method: "POST", url: "/v1.0/me/drive/root:/teile.bin:/createUploadSession", payload: { item: { fileSize: total } } });
+  assert.equal(s.statusCode, 200, s.body);
+  const path = new URL(s.json().uploadUrl).pathname;
+  const hdr = (from: number, to: number) => ({ "content-type": "application/octet-stream", "content-range": `bytes ${from}-${to}/${total}` });
+  // angekündigte und gelieferte Länge passen nicht: 400, nichts geht weiter
+  const kurz = await app.inject({ method: "PUT", url: path, payload: Buffer.alloc(5), headers: hdr(0, total - 1) });
+  assert.equal(kurz.statusCode, 400);
+  assert.equal(stuecke.length, 0);
+  const alles = await app.inject({ method: "PUT", url: path, payload: Buffer.alloc(total, 1), headers: hdr(0, total - 1) });
+  assert.equal(alles.statusCode, 201, alles.body);
+  assert.deepEqual(stuecke, [{ offset: "0", len: 10_000_000 }, { offset: "10000000", len: 10_000_000 }, { offset: "20000000", len: 5_000_000 }]);
+});
+
+test("Upload über eine echte Verbindung (nicht inject): Datenstrom kommt vollständig an, zu grosses JSON wird abgewiesen", async () => {
+  const eigen = await buildApp();
+  try {
+    const adresse = await eigen.listen({ port: 0, host: "127.0.0.1" });
+    const p = `${SP}/echt.bin`;
+    f.on("PUT", p, { status: 201 });
+    f.on("PROPFIND", p, { status: 207, body: ms([{ href: p, id: `${D}!e1`, size: 12_000_000 }]) });
+    const daten = Buffer.alloc(12_000_000);
+    for (let i = 0; i < daten.length; i += 4096) daten.writeUInt32LE(i, i);
+    // globalThis.fetch: die Attrappe ersetzt nur den Abruf der Graph nach aussen, nicht diesen Client
+    const r = await globalThis.fetch(`${adresse}/v1.0/me/drive/root:/echt.bin:/content`, { method: "PUT", body: daten, headers: { "content-type": "application/octet-stream" } });
+    assert.equal(r.status, 201, await r.text());
+    const put = f.find("PUT", p)[0];
+    assert.equal(put.headers["content-length"], "12000000");
+    assert.ok(put.body.equals(daten));
+    // gestückelt gesendet (ohne Content-Length): kommt ebenso an
+    const q = `${SP}/chunked.bin`;
+    f.on("PUT", q, { status: 201 });
+    f.on("PROPFIND", q, { status: 207, body: ms([{ href: q, id: `${D}!e2`, size: 5 }]) });
+    const strom = new ReadableStream({ start(c) { c.enqueue(Buffer.from("Hal")); c.enqueue(Buffer.from("lo")); c.close(); } });
+    const r2 = await globalThis.fetch(`${adresse}/v1.0/me/drive/root:/chunked.bin:/content`, { method: "PUT", body: strom, duplex: "half", headers: { "content-type": "text/plain" } } as RequestInit);
+    assert.equal(r2.status, 201, await r2.text());
+    assert.equal(f.find("PUT", q)[0].body.toString(), "Hallo");
+    assert.equal(f.find("PUT", q)[0].headers["content-length"], undefined);
+    const r3 = await globalThis.fetch(`${adresse}/v1.0/me/drive/root/children`, { method: "POST", body: JSON.stringify({ name: "x".repeat(1_100_000), folder: {} }), headers: { "content-type": "application/json" } });
+    assert.equal(r3.status, 413);
+    await r3.arrayBuffer();
+  } finally {
+    await eigen.close();
+  }
+});
+
+test("JSON-Körper der Datei-Routen: höchstens 1 MB (413), kein Puffern bis 260 MB mehr", async () => {
+  const r = await app.inject({ method: "POST", url: "/v1.0/me/drive/root/children", payload: JSON.stringify({ name: "x".repeat(1_100_000), folder: {} }), headers: { "content-type": "application/json" } });
+  assert.equal(r.statusCode, 413, r.body);
+  assert.equal(f.calls.filter((c) => c.method === "MKCOL").length, 0);
+});
+
+test("Datei-Upload-Sitzung endet mit der Anmeldung, mit der sie angelegt wurde", async () => {
+  const sessions = await import("../lib/sessions.js");
+  const { kv } = await import("../lib/store.js");
+  const { setAuthenticator } = await import("../files/runtime.js");
+  const { testCaller } = await import("../files/testing.js");
+  // Sitzungsverwaltung "eingerichtet" (sessionEnded prüft sonst nichts); nur touch wird hier gebraucht
+  sessions.setUserSessions({ touch: async () => undefined } as unknown as InstanceType<typeof sessions.UserSessions>);
+  try {
+    setAuthenticator(async () => ({ ...testCaller, claims: { ...testCaller.claims, sid: "sid-datei-1", iat: Math.floor(Date.now() / 1000) } }));
+    const target = `${SP}/ende.bin`;
+    f.on("PROPFIND", target, { status: 404 });
+    f.on("POST", SP, { status: 201, headers: { location: "https://cloud.test/data/tus-ende" } });
+    f.on("PATCH", "/data/tus-ende", (c) => ({ status: 204, headers: { "upload-offset": String(Number(c.headers["upload-offset"]) + c.body.length) } }));
+    f.on("DELETE", "/data/tus-ende", { status: 204 });
+    const s = await app.inject({ method: "POST", url: "/v1.0/me/drive/root:/ende.bin:/createUploadSession", payload: { item: { fileSize: 10 } } });
+    assert.equal(s.statusCode, 200, s.body);
+    const path = new URL(s.json().uploadUrl).pathname;
+    const put = (from: number, data: string) => app.inject({ method: "PUT", url: path, payload: Buffer.from(data), headers: { "content-type": "application/octet-stream", "content-range": `bytes ${from}-${from + data.length - 1}/10` } });
+    assert.equal((await put(0, "01234")).statusCode, 202);
+    // abgemeldet (Back-Channel-Logout vermerkt die sid); der kurze Merker "nicht beendet" ist abgelaufen
+    await kv().put(sessions.ENDED_NS, "sid:sid-datei-1", { at: Math.floor(Date.now() / 1000), anlass: "test" }, 600);
+    sessions.clearEndedCache();
+    const nach = await put(5, "56789");
+    assert.equal(nach.statusCode, 401, nach.body);
+    assert.equal(f.find("PATCH", "/data/tus-ende").length, 1, "nach dem Abmelden geht nichts mehr an OpenCloud");
+    assert.equal(f.find("DELETE", "/data/tus-ende").length, 1, "der angefangene Upload wird bei OpenCloud verworfen");
+    assert.equal((await app.inject({ method: "GET", url: path })).statusCode, 404, "Sitzung verworfen");
+  } finally {
+    sessions.setUserSessions(undefined);
+    sessions.clearEndedCache();
+  }
+});
+
 test("copy -> WebDAV COPY, 202 + Location, Monitor meldet completed", async () => {
   const src = `/remote.php/dav/spaces/${D}!f1`;
   const dest = `/remote.php/dav/spaces/${D}!o2/Kopie.txt`;
@@ -286,7 +404,7 @@ test("permissions + invite durchgereicht", async () => {
 
 test("POST children: Ordner anlegen, conflictBehavior fail -> 409, rename -> freier Name", async () => {
   f.on("PROPFIND", `${SP}/Neu`, { status: 207, body: ms([{ href: `${SP}/Neu/`, id: `${D}!neu`, folder: true }]) });
-  f.on("PROPFIND", `${SP}/Neu 1`, (c) => (f.find("MKCOL", `${SP}/Neu 1`).length ? { status: 207, body: ms([{ href: `${SP}/Neu 1/`, id: `${D}!neu1`, folder: true }]) } : { status: 404 }));
+  f.on("PROPFIND", `${SP}/Neu 1`, () => (f.find("MKCOL", `${SP}/Neu 1`).length ? { status: 207, body: ms([{ href: `${SP}/Neu 1/`, id: `${D}!neu1`, folder: true }]) } : { status: 404 }));
   f.on("MKCOL", `${SP}/Neu 1`, { status: 201 });
   const r1 = await app.inject({ method: "POST", url: "/v1.0/me/drive/root/children", payload: { name: "Neu", folder: {} } });
   assert.equal(r1.statusCode, 409);

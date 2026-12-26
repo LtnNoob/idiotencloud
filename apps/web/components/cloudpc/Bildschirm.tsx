@@ -137,7 +137,7 @@ export function Bildschirm({ api }: { api: BildschirmApi }) {
     let weg = false;
     lesen().then((s) => { if (!weg) setTor(s); }).catch((e) => { if (!weg) setFehler(mitStand(api, e)); });
     return () => { weg = true; };
-  }, [lesen]);
+  }, [lesen, api]);
 
   const stufe = tor !== undefined && tor !== "ohne" ? tor.stufe : 0;
   const art = tor !== undefined && tor !== "ohne" ? tor.naechste : "";

@@ -108,6 +108,7 @@
   "directory.onlyRoleGroups": "Only role groups (GR-FP-<localpart>) can be maintained via the Graph.",
   "directory.onlySecurityGroups": "Only security groups can be created via the Graph (mailEnabled=false, securityEnabled=true).",
   "directory.outsideUserOu": "The account is outside the user OU and cannot be changed via the Graph.",
+  "directory.protectedAccount": "The account is protected in AD (adminCount) and cannot be changed via the Graph.",
   "directory.passwordPolicy": "The specified password does not comply with password complexity requirements. Please provide a different password.",
   "directory.photoNotFound": "The photo wasn't found.",
   "directory.propertyNotChangeable": "Property '{name}' cannot be changed here.",

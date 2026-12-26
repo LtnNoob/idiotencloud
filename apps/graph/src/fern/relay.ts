@@ -92,11 +92,13 @@ export class FernRelay {
   }
 
   /** Gerät entfernt: Läufe abbrechen, Verbindung mit "revoked" schliessen. */
-  revoke(deviceId: string) {
+  revoke(deviceId: string, einzelnAbbrechen = true) {
     const c = this.conns.get(deviceId);
     for (const r of this.runs.values()) {
       if (r.deviceId !== deviceId || this.ended(r)) continue;
-      c?.send({ op: "cancel", runId: r.id });
+      // Ältere Begleiter brechen nur auf "cancel" ab. Ab 1.1 verlangt "cancel" eine Unterschrift, die die Graph nicht
+      // leisten kann und soll; dort beendet "revoked" (unten) alle Läufe.
+      if (einzelnAbbrechen) c?.send({ op: "cancel", runId: r.id });
       this.finish(r, "cancelled", { reason: "revoked" });
     }
     if (c) {

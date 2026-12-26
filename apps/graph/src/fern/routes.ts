@@ -33,6 +33,7 @@ import { authenticate, fromTrustedClient, type Caller } from "../auth.js";
 import { config } from "../config.js";
 import { BadRequest, GraphError, NotFound, Unauthorized } from "../errors.js";
 import type { Schluessel } from "../i18n/index.js";
+import { sessionEnded } from "../lib/sessions.js";
 import { ownerOnly } from "../mail/external.js";
 import { fernConfig, fernErlaubt, starkAngemeldet } from "./config.js";
 import { pushConfig, listSubscriptions, removeSubscription, saveSubscription, sendPush, validSubscription, type PushMessage } from "./push.js";
@@ -57,6 +58,8 @@ const B64 = /^[A-Za-z0-9+/]+=*$/;
 const MAX_TEXT = 100_000;
 const MAX_EVENT_BYTES = 256 * 1024;
 const PING_MS = 20_000;
+/** so oft prüft ein offener Ereignisstrom der Oberfläche, ob seine Anmeldung noch besteht */
+const ABMELDE_PRUEFUNG_MS = Number(process.env.FERN_ABMELDE_PRUEFUNG_MS ?? 5_000);
 
 let log: FernLog | undefined;
 /** Protokoll der Fern-Sitzungen (Tests); ohne Angabe das Fastify-Log */
@@ -188,22 +191,28 @@ const runOut = (r: Run) => ({
 });
 
 /** Antwort als Server-Sent Events öffnen; liefert send/close und meldet das Schliessen der Gegenseite. */
-function openSse(req: FastifyRequest, reply: FastifyReply, onClose: () => void) {
+function openSse(req: FastifyRequest, reply: FastifyReply, onClose: () => void, beendet?: () => Promise<boolean>) {
   reply.hijack();
   const raw = reply.raw;
   raw.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no", "request-id": req.id, connection: "keep-alive" });
   let open = true;
   const ping = setInterval(() => { if (open) raw.write(": ping\n\n"); }, PING_MS);
   ping.unref();
+  // Ströme der Oberfläche hängen an einer Anmeldung: endet sie (Abmelden, Back-Channel-Logout), schliesst der Strom,
+  // statt bis zum Ende des Laufs weiter Ereignisse zu liefern.
+  const pruef = beendet ? setInterval(() => { void beendet().then((x) => { if (x) close(); }, () => undefined); }, ABMELDE_PRUEFUNG_MS) : undefined;
+  pruef?.unref();
   const close = () => {
     if (!open) return;
     open = false;
     clearInterval(ping);
+    clearInterval(pruef);
     raw.end();
   };
   raw.on("close", () => {
     open = false;
     clearInterval(ping);
+    clearInterval(pruef);
     onClose();
   });
   const send = (event: string, data: unknown, id?: number) => {
@@ -310,7 +319,7 @@ export async function fernRoutes(app: FastifyInstance) {
     const c = await fernCaller(req);
     const d = await ownDevice(c, req.params.id);
     await deleteDevice(d);
-    relay().revoke(d.id);
+    relay().revoke(d.id, !neuerBegleiter(relay().connection(d.id)?.version));
     L("fern getrennt", { userId: c.id, deviceId: d.id, grund: "entfernt" });
     return reply.code(204).send();
   });
@@ -491,7 +500,7 @@ export async function fernRoutes(app: FastifyInstance) {
       sse.send(e.type, e.data, e.seq);
       if (e.type === "end") sse.close();
     };
-    sse = openSse(req, reply, () => run.listeners.delete(listener));
+    sse = openSse(req, reply, () => run.listeners.delete(listener), () => sessionEnded(c.claims));
     sse.send("run", { ...runOut(run), truncated: run.truncated });
     for (const e of run.events) if (e.seq > after) sse.send(e.type, e.data, e.seq);
     if (fernRelay().ended(run)) sse.close();

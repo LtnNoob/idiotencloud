@@ -118,11 +118,31 @@ export async function subscriptionRoutes(app: FastifyInstance) {
     if (!s || s.ownerId !== c.id || Date.parse(s.expirationDateTime) <= Date.now()) throw NotFound();
     return s;
   };
+  /**
+   * Wie own, aber mit erneuter Berechtigung: verlängert oder reaktiviert eine Anwendung ihr Abo, gelten ihre Rollen aus
+   * dem Token von jetzt – nicht mehr die vom Anlegen. Fehlt die Rolle inzwischen, gibt es 403 und keine Verlängerung;
+   * der Hintergrund-Abgleich arbeitet danach mit dem neuen Stand. Ein Abo überlebt eine entzogene Rolle damit höchstens
+   * bis zu seinem Ablauf (checkExpiry).
+   */
+  const ownFresh = async (req: Parameters<typeof authenticate>[0], id: string) => {
+    const s = await own(req, id);
+    const c = await authenticate(req);
+    if (c.app || s.owner?.app) {
+      const parsed = parseResource(s.resource);
+      if (!parsed) throw NotFound();
+      await authorize(c, "GET", resourcePath(parsed));
+      if (s.owner) {
+        if (c.app) s.owner.app = c.app;
+        else delete s.owner.app;
+      }
+    }
+    return s;
+  };
 
   app.get<{ Params: { id: string } }>("/v1.0/subscriptions/:id", { schema: { summary: "Get a subscription", tags, security } }, async (req) => out(await own(req, req.params.id)));
 
   app.patch<{ Params: { id: string } }>("/v1.0/subscriptions/:id", { schema: { summary: "Renew a subscription or change its target", tags, security } }, async (req) => {
-    const s = await own(req, req.params.id);
+    const s = await ownFresh(req, req.params.id);
     const b = (req.body ?? {}) as Record<string, unknown>;
     if (!b.expirationDateTime && !b.notificationUrl) throw BadRequest("subs.patchFieldsMissing");
     if (b.notificationUrl) {
@@ -138,12 +158,10 @@ export async function subscriptionRoutes(app: FastifyInstance) {
 
   // nach reauthorizationRequired: Abo wieder aktivieren (Graph: POST /subscriptions/{id}/reauthorize, 204)
   app.post<{ Params: { id: string } }>("/v1.0/subscriptions/:id/reauthorize", { schema: { summary: "Reauthorize a subscription", tags, security } }, async (req, reply) => {
-    const s = await own(req, req.params.id);
-    if (s.needsReauth) {
-      // Stand bleibt erhalten: der nächste Abgleich meldet, was sich in der Zwischenzeit geändert hat
-      s.needsReauth = false;
-      await subscriptionStore().update(s);
-    }
+    const s = await ownFresh(req, req.params.id);
+    // Stand bleibt erhalten: der nächste Abgleich meldet, was sich in der Zwischenzeit geändert hat
+    s.needsReauth = false;
+    await subscriptionStore().update(s); // auch ohne needsReauth: die Rollen der Anwendung sind jetzt die aktuellen
     return reply.status(204).send();
   });
 

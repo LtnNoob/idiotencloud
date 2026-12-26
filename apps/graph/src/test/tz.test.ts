@@ -28,6 +28,9 @@ test("Windows-Zonen: alle bekannt, gültiges IANA, Rundlauf Windows -> IANA -> W
   assert.equal(toWindows("Australia/Melbourne"), "AUS Eastern Standard Time");
   assert.equal(toWindows("Europe/Lisbon"), "GMT Standard Time");
   assert.throws(() => toIana("Mars/Olympus"));
+  // fremdes JSON: Nicht-Zeichenketten und geerbte Namen sind eine falsche Eingabe (400), kein Absturz und kein Fund
+  for (const x of [5, {}, ["Europe/Berlin"], true, "constructor", "__proto__", "toString", "hasOwnProperty"])
+    assert.throws(() => toIana(x as string), (e: { status?: number }) => e.status === 400, JSON.stringify(x));
 });
 
 test("Windows-Name für nicht gelistete IANA-Zonen über gleiche Umstellungen", () => {

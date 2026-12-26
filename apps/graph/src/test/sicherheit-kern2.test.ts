@@ -260,6 +260,22 @@ test("Abos: Ressource nur als Zeichenkette, berechtigt in der Zerlegung des Abgl
   assert.equal(backends, 0);
   await watcher.scanSubscription({ ...alt, owner: { ...alt.owner, app: { clientId: "app", roles: ["Mail.Read"] } } }, { baseline: true });
   assert.equal(backends, 1);
+
+  // Verlängern/Reaktivieren: die Rollen der Anwendung gelten von jetzt, nicht mehr die vom Anlegen
+  who = appCaller(["Mail.Read"]);
+  const neu = await create(`users/${ANNA}/messages`);
+  assert.equal(neu.statusCode, 201, neu.body);
+  const sid = neu.json().id as string;
+  const laenger = () => app.inject({ method: "PATCH", url: `/v1.0/subscriptions/${sid}`, payload: { expirationDateTime: new Date(Date.now() + 7200_000).toISOString() } });
+  who = appCaller([]); // Rolle inzwischen entzogen
+  const vorher = (await store.get(sid))!.expirationDateTime;
+  assert.equal((await laenger()).statusCode, 403);
+  assert.equal((await app.inject({ method: "POST", url: `/v1.0/subscriptions/${sid}/reauthorize` })).statusCode, 403);
+  assert.equal((await store.get(sid))!.expirationDateTime, vorher, "abgelehnte Verlängerung ändert nichts");
+  assert.deepEqual((await store.get(sid))!.owner!.app!.roles, ["Mail.Read"]);
+  who = appCaller(["Mail.Read", "Calendars.Read"]);
+  assert.equal((await laenger()).statusCode, 200);
+  assert.deepEqual((await store.get(sid))!.owner!.app!.roles, ["Mail.Read", "Calendars.Read"], "gespeicherte Rollen folgen dem Token");
 });
 
 // ---------------------------------------------------------------- 7: Delta-Token

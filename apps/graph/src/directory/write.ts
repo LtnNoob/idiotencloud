@@ -7,6 +7,7 @@ import { GraphError, Upstream } from "../errors.js";
 import type { Parameter, Schluessel } from "../i18n/index.js";
 import { auth } from "../files/runtime.js";
 import { services } from "../lib/services.js";
+import { userSessions } from "../lib/sessions.js";
 import { AdError, LDAP, dnUnder, type AdGroup, type AdUser, type DirectoryWriter } from "../lifecycle/ad.js";
 import { personalAddress, roleLocalPart } from "../lifecycle/naming.js";
 import { lifecycleRuntime, track, type LifecycleRuntime } from "../lifecycle/runtime.js";
@@ -97,6 +98,22 @@ function adError(e: unknown): never {
 const ad = async <T>(p: Promise<T>): Promise<T> => p.catch(adError);
 
 /** Abgleich im Hintergrund anstoßen (Antwort wartet nicht; Fehler landen im Protokoll). */
+/**
+ * Konto gesperrt oder gelöscht: alle Anmeldungen der Person gelten ab jetzt als beendet (lib/sessions.ts). Ohne das
+ * blieben ihre Access-Tokens bis zum Ablauf gültig und vorab berechtigte Upload-Adressen bis zu 24 h.
+ * Nach bestem Bemühen: scheitert die Zuordnung zur Keycloak-ID, bleibt die Sperre im AD trotzdem bestehen.
+ */
+async function endSessions(req: FastifyRequest, u: AdUser, anlass: string) {
+  try {
+    const k = await keycloak();
+    const hit = (await k?.users({ username: u.sam, exact: true }))?.find((x) => x.username.toLowerCase() === u.sam.toLowerCase());
+    if (!hit) return req.log.warn({ guid: u.guid, anlass }, "lebenszyklus graph anmeldungen nicht beendet: Keycloak kennt das Konto nicht");
+    await userSessions().markEndedUser(hit.id, anlass);
+  } catch (e) {
+    req.log.warn({ guid: u.guid, anlass, grund: (e as Error).message }, "lebenszyklus graph anmeldungen nicht beendet");
+  }
+}
+
 function afterWrite(req: FastifyRequest, rt: LifecycleRuntime, guid?: string) {
   void track(rt.trigger(guid)).catch((e) => req.log.warn({ err: e }, "Lebenszyklus nach Änderung fehlgeschlagen"));
 }
@@ -289,7 +306,10 @@ export async function updateUser(req: FastifyRequest, reply: FastifyReply, id: s
     }
   }
   if (Object.keys(attrs).length) await ad(w.updateUser(u.dn, attrs));
-  if (typeof b.accountEnabled === "boolean" && b.accountEnabled !== u.enabled) await ad(w.setEnabled(u.dn, b.accountEnabled));
+  if (typeof b.accountEnabled === "boolean" && b.accountEnabled !== u.enabled) {
+    await ad(w.setEnabled(u.dn, b.accountEnabled));
+    if (!b.accountEnabled) await endSessions(req, u, "konto gesperrt");
+  }
   if (pw) await ad(w.setPassword(u.dn, pw.password, pw.mustChange));
   req.log.info({ guid: u.guid, felder: Object.keys(b) }, "lebenszyklus graph benutzer-geaendert");
   afterWrite(req, rt, u.guid);
@@ -301,6 +321,7 @@ export async function deleteUser(req: FastifyRequest, reply: FastifyReply, id: s
   const u = await resolveUser(w, id);
   writableUser(rt, u);
   await ad(w.deleteUser(u.dn));
+  await endSessions(req, u, "konto gelöscht");
   req.log.info({ guid: u.guid, sam: u.sam }, "lebenszyklus graph benutzer-geloescht");
   afterWrite(req, rt, u.guid); // Postfach wird gesperrt, nie gelöscht
   return reply.code(204).send();

@@ -180,6 +180,33 @@ test("PATCH accountEnabled=false → AD deaktiviert, Postfach gesperrt (nicht ge
   assert.equal(mc.boxes.get("max.muster@wolke.example")?.active, 1);
 });
 
+test("Sperren und Löschen beenden sofort alle Anmeldungen der Person (Tokens, Upload-Adressen); Aktivieren nicht", async () => {
+  const sessions = await import("../lib/sessions.js");
+  const beendet: string[] = [];
+  sessions.setUserSessions({ markEndedUser: async (id: string, anlass: string) => { beendet.push(`${id} ${anlass}`); } } as unknown as InstanceType<typeof sessions.UserSessions>);
+  try {
+    const u = ad.addUser({ sam: "petrap", upn: "petrap@wolke.int", givenName: "Petra", sn: "Probe", mail: "petra.probe@wolke.example" });
+    const kcId = "dddddddd-0000-4000-8000-000000000077";
+    f.on("GET", /\/admin\/realms\/idiotencloud\/users\?.*username=petrap/, { body: [{ id: kcId, username: "petrap" }] });
+    assert.equal((await app.inject({ method: "PATCH", url: `/v1.0/users/${u.guid}`, payload: { jobTitle: "x" } })).statusCode, 204);
+    assert.deepEqual(beendet, [], "eine gewöhnliche Änderung meldet niemanden ab");
+    assert.equal((await app.inject({ method: "PATCH", url: `/v1.0/users/${u.guid}`, payload: { accountEnabled: false } })).statusCode, 204);
+    assert.deepEqual(beendet, [`${kcId} konto gesperrt`]);
+    assert.equal((await app.inject({ method: "PATCH", url: `/v1.0/users/${u.guid}`, payload: { accountEnabled: true } })).statusCode, 204);
+    assert.equal(beendet.length, 1);
+    assert.equal((await app.inject({ method: "DELETE", url: `/v1.0/users/${u.guid}` })).statusCode, 204);
+    assert.deepEqual(beendet, [`${kcId} konto gesperrt`, `${kcId} konto gelöscht`]);
+    // kennt Keycloak das Konto nicht, bleibt die Sperre im AD trotzdem bestehen
+    const v = ad.addUser({ sam: "ohnekc", givenName: "Otto", sn: "Ohne", mail: "otto.ohne@wolke.example" });
+    assert.equal((await app.inject({ method: "PATCH", url: `/v1.0/users/${v.guid}`, payload: { accountEnabled: false } })).statusCode, 204);
+    assert.equal(v.enabled, false);
+    assert.equal(beendet.length, 2);
+    await lifecycleSettled();
+  } finally {
+    sessions.setUserSessions(undefined);
+  }
+});
+
 test("PATCH: schreibgeschützt/unbekannt 400, Konto außerhalb der Benutzer-OU 403, unbekannt 404, schwaches Kennwort 400", async () => {
   const u = ad.addUser({ sam: "evaa", givenName: "Eva", sn: "Adam", mail: "eva.adam@wolke.example" });
   const adm = ad.addUser({ sam: "adm-eva", dn: "CN=adm-eva,OU=Admins,OU=Firma,DC=wolke,DC=int", givenName: "Eva", sn: "Admin" });

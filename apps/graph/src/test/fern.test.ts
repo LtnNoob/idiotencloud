@@ -140,6 +140,26 @@ test("Zugang: nur freigeschaltete Benutzer; Anwendungen, Vertretung 403; MFA-Pfl
   assert.ok(logs.some((l) => l.msg === "fern abgelehnt" && l.extra?.grund === "vertretung"));
 });
 
+test("Gerät entfernen: alte Begleiter bekommen je Lauf ein cancel, neue nur revoked (kein unsigniertes cancel)", async () => {
+  const { FernRelay } = await import("../fern/relay.js");
+  for (const [einzeln, erwartet] of [[true, ["cancel", "revoked"]], [false, ["revoked"]]] as const) {
+    const r = new FernRelay();
+    try {
+      const ops: string[] = [];
+      let zu = false;
+      r.attach({ deviceId: "d1", userId: "u1", send: (cmd) => ops.push(cmd.op), close: () => { zu = true; } });
+      const run = r.createRun({ userId: "u1", deviceId: "d1", projectId: "p" });
+      r.revoke("d1", einzeln);
+      assert.deepEqual(ops, erwartet);
+      assert.equal(run.state, "cancelled");
+      assert.equal(zu, true);
+      assert.equal(r.online("d1"), false);
+    } finally {
+      r.close();
+    }
+  }
+});
+
 test("Kopplung: Code einmalig und befristet, Token nur als Hash, Gerät entfernen widerruft", async () => {
   const c = (await req("POST", "/v1.0/me/companions/pairingCodes", A)).json();
   assert.match(c.code, /^[0-9A-Z]{5}-[0-9A-Z]{5}$/);

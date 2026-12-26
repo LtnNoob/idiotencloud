@@ -24,6 +24,7 @@ process.env.LOG_LEVEL = "silent";
 delete process.env.GRAPH_TRUSTED_CLIENTS;
 delete process.env.FERN_MFA_PFLICHT;
 process.env.FERN_SITZUNGEN_BENUTZER = "graph-test";
+process.env.FERN_ABMELDE_PRUEFUNG_MS = "100";
 
 const { buildApp } = await import("../app.js");
 const { MemoryKv, setKvStore, kv } = await import("../lib/store.js");
@@ -97,9 +98,18 @@ test("Nach dem Abmelden: keine Freigabe-Antwort, kein Start, kein Abbruch, kein 
   const P = `${D}/runs/${run.id}/permissions/p-abcdefghijkl`;
   assert.equal((await req("GET", `${D}/runs`, alt)).json().value[0].pendingPermissions, 1);
 
+  // ein offener Ereignisstrom dieser Anmeldung (ein Tab, der den Lauf anzeigt)
+  const offen = await fetch(`${BASE}${D}/runs/${run.id}/events`, { headers: { authorization: `Bearer ${alt}` }, signal: strom.signal });
+  assert.equal(offen.status, 200);
+  let stromZu = false;
+  const gelesen = (async () => { for await (const _ of offen.body as unknown as AsyncIterable<Uint8Array>) void _; stromZu = true; })().catch(() => undefined);
+
   // abgemeldet: das Back-Channel-Logout von Keycloak vermerkt die sid dieser Anmeldung
   await kv().put(sessions.ENDED_NS, "sid:anmeldung-1", { at: Math.floor(Date.now() / 1000), anlass: "test" }, 600);
   sessions.clearEndedCache();
+  // der offene Strom schliesst von selbst (Prüfung alle FERN_ABMELDE_PRUEFUNG_MS), obwohl der Lauf weiterläuft
+  await Promise.race([gelesen, new Promise((r) => setTimeout(r, 3000))]);
+  assert.equal(stromZu, true, "Ereignisstrom nach dem Abmelden geschlossen");
   const vorher = seen.length;
   for (const [m, u, b] of [
     ["POST", P, { decision: "allow", sig: S }],

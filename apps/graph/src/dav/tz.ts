@@ -310,9 +310,13 @@ function validIana(tz: string) {
 
 /** Graph-/Windows-Name oder IANA -> IANA. */
 export function toIana(tz: string | undefined | null): string {
-  if (!tz) return "UTC";
+  if (tz === undefined || tz === null || tz === "") return "UTC";
+  // Der Wert kommt aus fremdem JSON: eine Zahl oder ein Objekt ist eine falsche Eingabe (400), kein Absturz (500) –
+  // und Namen wie "constructor" dürfen nicht die geerbten Eigenschaften der Tabellen treffen.
+  if (typeof tz !== "string") throw BadRequest("cal.unknownTimeZone", { tz: String(tz).slice(0, 60) });
   const t = tz.trim();
-  const w = WIN_TO_IANA[t] ?? WIN_LEGACY[t] ?? WIN_LOWER.get(t.toLowerCase());
+  const eigen = (m: Record<string, string>) => (Object.hasOwn(m, t) ? m[t] : undefined);
+  const w = eigen(WIN_TO_IANA) ?? eigen(WIN_LEGACY) ?? WIN_LOWER.get(t.toLowerCase());
   if (w) return w;
   if (/^(Etc\/)?(UTC|GMT|UCT|Zulu|Universal)$/i.test(t)) return "UTC";
   if (validIana(t)) return t;
